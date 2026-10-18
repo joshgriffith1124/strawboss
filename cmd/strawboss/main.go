@@ -66,7 +66,7 @@ func usage(w *os.File) {
   clean      retention sweep: old logs/sessions, merged worktrees
   costs      per-run worker token/time summary from the JSONL history
   stats      per-model success rate and routing scorecard from the JSONL history
-  models     each model's tier, availability and busy slots right now
+  models     each model's tier, availability and busy slots right now (--json for JSON)
   check      run the project's verify command; one line plus a short failing tail
   version    print version
 `)

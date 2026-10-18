@@ -109,7 +109,8 @@ workers, and any loop stay up.
   marked "process lost" on the next start instead of "running" forever
 - Loud permission denials with paste-ready allowlist fixes; `strawboss
   clean` retention sweeps; `strawboss costs` per-run summaries;
-  `strawboss models` (which models are up, their tiers and busy slots);
+  `strawboss models` (which models are up, their tiers and busy slots;
+  `--json` for machine-readable output);
   `strawboss stats` (per-model scorecard, `--by-role` to split by role);
   `strawboss check` (the project's verify command)
 - `models.toml` is watched: edit it while strawboss runs and the Models

@@ -12,6 +12,7 @@ import (
 	"github.com/joshgriffith1124/strawboss/internal/config"
 	"github.com/joshgriffith1124/strawboss/internal/harness"
 	"github.com/joshgriffith1124/strawboss/internal/loopdetect"
+	"github.com/joshgriffith1124/strawboss/internal/textutil"
 )
 
 // Harness implements harness.WorkerHarness against one `opencode serve`
@@ -381,7 +382,7 @@ func permissionSummary(p PermissionRequest) string {
 	if n := len(p.Patterns); n > 0 {
 		s := strings.Join(p.Patterns, ", ")
 		if len(s) > 80 {
-			s = s[:80] + "…"
+			s = textutil.Trunc(s, 80)
 		}
 		detail += ": " + s
 	}
@@ -404,7 +405,7 @@ func tailToolRun(msgs []Message) (int, string) {
 		}
 	}
 	if len(last) > 120 {
-		last = last[:120] + "…"
+		last = textutil.Trunc(last, 120)
 	}
 	return run, last
 }
@@ -449,7 +450,7 @@ func summarize(msgs []Message) string {
 		text = strings.TrimSpace("worker error: " + compactError(last.Info.Error) + "\n" + text)
 	}
 	if len(text) > maxSummaryBytes {
-		text = text[:maxSummaryBytes] + "…"
+		text = textutil.Trunc(text, maxSummaryBytes)
 	}
 	return text
 }
@@ -496,7 +497,7 @@ func compactError(raw json.RawMessage) string {
 	}
 	s := string(raw)
 	if len(s) > 200 {
-		s = s[:200] + "…"
+		s = textutil.Trunc(s, 200)
 	}
 	return s
 }

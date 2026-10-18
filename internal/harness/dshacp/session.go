@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/joshgriffith1124/strawboss/internal/harness"
+	"github.com/joshgriffith1124/strawboss/internal/textutil"
 )
 
 // The dsh session log (uncompressed) is the worker's whole observable
@@ -231,7 +232,7 @@ func parseLine(line []byte, cum *harness.Usage, info *SessionInfo) []TailItem {
 		}
 		args := d.Arguments
 		if len(args) > 160 {
-			args = args[:160] + "…"
+			args = textutil.Trunc(args, 160)
 		}
 		return []TailItem{{Event: &harness.Event{Time: time.Now(), Kind: "tool", Text: d.Name + " " + args}}}
 	case "tool/result":
@@ -250,7 +251,7 @@ func parseLine(line []byte, cum *harness.Usage, info *SessionInfo) []TailItem {
 				}
 			}
 			if len(text) > 200 {
-				text = text[:200] + "…"
+				text = textutil.Trunc(text, 200)
 			}
 			return []TailItem{{Event: &harness.Event{Time: time.Now(), Kind: "error", Text: text}}}
 		}
@@ -263,7 +264,7 @@ func parseLine(line []byte, cum *harness.Usage, info *SessionInfo) []TailItem {
 				text = c.Content[0].Text
 			}
 			if len(text) > 200 {
-				text = text[:200] + "…"
+				text = textutil.Trunc(text, 200)
 			}
 			return []TailItem{{Event: &harness.Event{Time: time.Now(), Kind: "error", Text: text}}}
 		}

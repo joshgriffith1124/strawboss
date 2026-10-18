@@ -18,11 +18,13 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/joshgriffith1124/strawboss/internal/config"
 	"github.com/joshgriffith1124/strawboss/internal/harness"
 	"github.com/joshgriffith1124/strawboss/internal/herdr"
 	"github.com/joshgriffith1124/strawboss/internal/loopdetect"
+	"github.com/joshgriffith1124/strawboss/internal/textutil"
 )
 
 //go:embed strawboss.patch.yml
@@ -139,13 +141,6 @@ func (h *Harness) loopThreshold() int {
 		return 10
 	}
 	return h.LoopThreshold
-}
-
-func truncN(s string, n int) string {
-	if len(s) > n {
-		return s[:n] + "…"
-	}
-	return s
 }
 
 func (h *Harness) bin() string {
@@ -442,7 +437,7 @@ func (h *Harness) Result(ctx context.Context, workerID string) (harness.Result, 
 				}
 				if n, hit := det.Observe(it.Event.Text); hit {
 					select {
-					case loopHit <- fmt.Sprintf("%d× %s", n, truncN(it.Event.Text, 120)):
+					case loopHit <- fmt.Sprintf("%d× %s", n, textutil.Trunc(it.Event.Text, 120)):
 					default:
 					}
 					return
@@ -505,9 +500,7 @@ func (h *Harness) Result(ctx context.Context, workerID string) (harness.Result, 
 			") — likely output budget exhausted. Do NOT retry the same task: split it into smaller pieces or demand a much smaller deliverable."
 	}
 	report := summary
-	if len(summary) > maxSummaryBytes {
-		summary = summary[:maxSummaryBytes] + "…"
-	}
+	summary = textutil.Trunc(summary, maxSummaryBytes)
 	return harness.Result{WorkerID: workerID, Status: status, Summary: summary, LogPath: logPath, Report: report}, nil
 }
 
@@ -758,7 +751,11 @@ func (w *worker) stderrHint() string {
 		return ""
 	}
 	if len(tail) > 500 {
-		tail = "…" + tail[len(tail)-500:]
+		cut := len(tail) - 500
+		for cut < len(tail) && !utf8.RuneStart(tail[cut]) {
+			cut++
+		}
+		tail = "…" + tail[cut:]
 	}
 	return " (stderr: " + tail + ")"
 }

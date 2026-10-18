@@ -184,6 +184,10 @@ lever for the budget itself (currently 16384 for spark-a models).
 
 ## DeepSeek Harness (dsh) 0.1.1-rc.2 as a second worker harness (verified 2026-08-29)
 
+> Superseded on 2026-10-18 by the 0.2.1-rc.2 port — see "dsh 0.2.1-rc.2:
+> the harness port". The ACP sequence and the never-block reasoning below
+> still hold; the entry point, composition, and session-log format moved.
+
 Verified live against the installed npm global `@deepseek-ai/dsh` and a fake
 OpenAI-compatible endpoint; fixtures in `internal/harness/dshacp/testdata/`.
 
@@ -1421,6 +1425,58 @@ Fix: `npm i -g @deepseek-ai/dsh@0.1.1-rc.2`, which restored both dsh models
 scripts by default (`dsh-subprocess-local`, `node-pty`); the bash tool works
 without them. Keep the global and profile versions in lockstep until the
 port is done.
+
+## dsh 0.2.1-rc.2: the harness port (verified 2026-10-18, deepseek-v4.1-flash on Spark A)
+
+Ported the dshacp harness off the 0.1.1-rc.2 `dsh-acp-demo` bin (the GX10
+moved to DeepSeek V4.1 Flash the same day). Verified live: single,
+reasoning-high and two-parallel delegates, all done in 12–17s.
+
+- **Entry point**: `dsh --profile acp --patch <ProfileDir>/strawboss.patch.yml`.
+  `acp` is a SHIPPED profile (dsh-base + dsh-acp-app bundles); a profile
+  dir that doesn't exist yet is populated from the template on first boot,
+  even when strawboss already wrote its overlay there. A leftover 0.1
+  profile dir (package.json pinning dsh-acp-demo) shadows it — move it
+  aside; `--from-default-profile acp` refuses ("names shipped profile").
+  The harness now detects that case and says so.
+- **Composition is a patch layer**: id-targeted entries merge into the
+  shipped tree's config (`dsh --dump-config` shows the result). No leaf
+  plugin list to maintain, no profile packages to install — everything
+  lives in the global install, so the old global/profile lockstep problem
+  is gone.
+- **Never-block via env**: `DSH_PERMISSION_MODE=danger-full-access` sets
+  both sandbox-policy mode and approval policy `never` in the shipped
+  profile. `DSH_TELEMETRY_MODE=DISABLED` — the default `FEEDBACK_ONLY`
+  ships to an OTLP collector at deepseeksvc.com.
+- **Messages only**: `dsh-llm-deepseek` (route `deepseek-official`) speaks
+  Anthropic Messages exclusively; `baseURL` gets `/v1/messages` appended.
+  The GX10's server (tensorfold) and llama.cpp's llama-server both serve
+  it. The worker proxy strips a doubled `/v1` (endpoint `…/v1` + dsh's
+  `/v1/messages`).
+- **Thinking shape**: reasoning `low|high|max` goes out as
+  `thinking: {type: "enabled"}` with `output_config.effort` and NO
+  `budget_tokens`; the tensorfold server 400s ("thinking.budget_tokens must
+  be positive and less than max_tokens"). It accepts `{type: "adaptive"}` +
+  effort and reasons (verified with curl), so the proxy rewrites
+  budget-less `enabled` to `adaptive`. `off` sends `disabled` (fine).
+- **Disabled DeepSeek-API-only extras**: `deepseek-llm-api-extensions`
+  (top-level `dsh_session_log` / `dsh_plugin_packages` request fields) and
+  its two dependents, otherwise left pending with a stderr warning.
+- **Session log is `session.v4.jsonl`** and NOT delta-streamed: each model
+  step lands as one `assistant/message` record when the step completes,
+  carrying `message.content` blocks (`text`, `reasoning`, `tool-call`),
+  `usage`, and the raw `stream` folded in. The TUI transcript therefore
+  updates per step, not per token. 0.1 wrote `assistant/message` too, but
+  without `stream` (it streamed `assistant/chunk` lines) — the parser keys
+  on `stream` so old logs don't double-count. `tool/result` carries
+  `isError` on the message itself.
+- **ACP wire now carries more** (`tool_call`, `tool_call_update`,
+  `usage_update` updates; ignored), and each step's committed text arrives
+  under its own `messageId` — including "I'll do X first" preambles — so
+  the terse summary keeps only the last message's chunks.
+- **tools.mode** is `native|ptc` (0.1's `code`/`both` map to `ptc`).
+- npm skips dependency install scripts (dsh-subprocess-local, node-pty,
+  koffi…); the bash tool works without them, as with 0.1.
 
 ## opencode permission prompts hang unattended workers (2026-09-26)
 

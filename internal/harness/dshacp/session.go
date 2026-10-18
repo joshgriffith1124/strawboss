@@ -13,12 +13,16 @@ import (
 	"github.com/joshgriffith1124/strawboss/internal/harness"
 )
 
-// The dsh session log (`persistenceCompression: none`) is the worker's
-// whole observable life: assistant chunks, tool calls/results, per-request
-// usage, turn boundaries. The ACP wire deliberately carries none of that,
-// so both the TUI transcript and Usage/Result detail come from here.
+// The dsh session log (uncompressed) is the worker's whole observable
+// life: assistant output, tool calls/results, per-request usage, turn
+// boundaries. Both the TUI transcript and Usage/Result detail come from
+// here. Two formats: dsh 0.2's session.v4.jsonl, which writes each model
+// step as ONE assistant/message record when the step completes (content
+// blocks, usage, and the raw stream folded in), and dsh 0.1's
+// session.jsonl, which streamed assistant/chunk deltas line by line —
+// still parsed so older sessions replay.
 
-// sessionEvent is one line of session.jsonl.
+// sessionEvent is one line of a session log.
 type sessionEvent struct {
 	Type string          `json:"type"`
 	Data json.RawMessage `json:"data"`
@@ -43,6 +47,7 @@ type toolCallData struct {
 
 type messageData struct {
 	Message struct {
+		IsError bool `json:"isError"`
 		Content []struct {
 			Type    string `json:"type"`
 			Text    string `json:"text"`
@@ -54,6 +59,26 @@ type messageData struct {
 		} `json:"content"`
 	} `json:"message"`
 	Error json.RawMessage `json:"error"`
+}
+
+// assistantMessageData is a v4 assistant/message record: one completed
+// model step.
+type assistantMessageData struct {
+	Message struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"message"`
+	Usage  *struct{ InputTokens, OutputTokens, CacheReadTokens int } `json:"usage"`
+	Stream []struct {
+		Chunk struct {
+			Type   string `json:"type"`
+			Reason struct {
+				Kind string `json:"kind"`
+			} `json:"reason"`
+		} `json:"chunk"`
+	} `json:"stream"`
 }
 
 type turnEndData struct {
@@ -91,15 +116,19 @@ type SessionInfo struct {
 
 // FindSessionLog locates a session's JSONL under the persistence root.
 // dsh nests logs as <persistenceRoot>/<mangled-cwd>/<sessionID>/
-// session.jsonl, and each worker gets its own persistence subtree under
-// the shared root (SQLite lock contention — see Spawn), so the log sits
-// one OR two levels down. The session id is globally unique: glob for it
-// rather than reimplementing the cwd mangling (docs/NOTES.md).
+// session.v4.jsonl (session.jsonl before dsh 0.2), and each worker gets
+// its own persistence subtree under the shared root (see Spawn), so the
+// log sits one OR two levels down. The session id is globally unique:
+// glob for it rather than reimplementing the cwd mangling
+// (docs/NOTES.md).
 func FindSessionLog(root, sessionID string) (string, error) {
-	for _, pattern := range []string{
-		filepath.Join(root, "*", "*", sessionID, "session.jsonl"),
-		filepath.Join(root, "*", sessionID, "session.jsonl"),
-	} {
+	var patterns []string
+	for _, name := range []string{"session.v4.jsonl", "session.jsonl"} {
+		patterns = append(patterns,
+			filepath.Join(root, "*", "*", sessionID, name),
+			filepath.Join(root, "*", sessionID, name))
+	}
+	for _, pattern := range patterns {
 		if matches, err := filepath.Glob(pattern); err == nil && len(matches) > 0 {
 			return matches[0], nil
 		}
@@ -115,6 +144,45 @@ func parseLine(line []byte, cum *harness.Usage, info *SessionInfo) []TailItem {
 		return nil
 	}
 	switch ev.Type {
+	case "assistant/message":
+		var d assistantMessageData
+		// dsh 0.1 wrote this record too, but streamed the same step as
+		// assistant/chunk lines (counted below); only v4 inlines the
+		// stream, so a stream-less record is a 0.1 duplicate.
+		if json.Unmarshal(ev.Data, &d) != nil || d.Stream == nil {
+			return nil
+		}
+		var items []TailItem
+		for _, c := range d.Message.Content {
+			if strings.TrimSpace(c.Text) == "" {
+				continue
+			}
+			switch c.Type {
+			case "text":
+				if info != nil {
+					info.LastText = c.Text
+				}
+				items = append(items, TailItem{Event: &harness.Event{Time: time.Now(), Kind: "text", Text: c.Text}})
+			case "reasoning", "thinking":
+				items = append(items, TailItem{Event: &harness.Event{Time: time.Now(), Kind: "reasoning", Text: c.Text}})
+			}
+		}
+		for _, st := range d.Stream {
+			if st.Chunk.Type == "finish" && info != nil {
+				info.FinishReason = st.Chunk.Reason.Kind
+			}
+		}
+		if u := d.Usage; u != nil {
+			cum.InputTokens += u.InputTokens
+			cum.CacheReadTokens += u.CacheReadTokens
+			cum.OutputTokens += u.OutputTokens
+			cu := *cum
+			if info != nil {
+				info.Usage = cu
+			}
+			items = append(items, TailItem{Usage: &cu, Ctx: u.InputTokens + u.CacheReadTokens})
+		}
+		return items
 	case "assistant/chunk":
 		var d chunkData
 		if json.Unmarshal(ev.Data, &d) != nil {
@@ -170,6 +238,21 @@ func parseLine(line []byte, cum *harness.Usage, info *SessionInfo) []TailItem {
 		var d messageData
 		if json.Unmarshal(ev.Data, &d) != nil {
 			return nil
+		}
+		if d.Message.IsError {
+			// v4: the error flag sits on the tool message itself, its
+			// content plain text blocks.
+			text := "tool error"
+			for _, c := range d.Message.Content {
+				if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
+					text = c.Text
+					break
+				}
+			}
+			if len(text) > 200 {
+				text = text[:200] + "…"
+			}
+			return []TailItem{{Event: &harness.Event{Time: time.Now(), Kind: "error", Text: text}}}
 		}
 		for _, c := range d.Message.Content {
 			if c.Type != "tool-result" || !c.IsError {

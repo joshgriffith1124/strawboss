@@ -31,9 +31,10 @@ type ModelConfig struct {
 	// directly (dsh). Local OpenAI-compatible servers accept any value;
 	// empty defaults to "local".
 	APIKey string `toml:"api_key"`
-	// ToolsMode selects the dsh tool transport: "native" (default),
-	// "code" (one run_code tool + a generated TypeScript SDK prompt), or
-	// "both". Ignored by the opencode harness.
+	// ToolsMode selects the dsh tool transport: "native" (default) or
+	// "ptc" (one run_code tool + a generated SDK prompt). The dsh 0.1
+	// names "code" and "both" still load and mean ptc. Ignored by the
+	// opencode harness.
 	ToolsMode string `toml:"tools_mode"`
 	// MaxTokens caps a dsh worker's per-request output (shared with
 	// reasoning). Default 49152 — parity with the opencode limit; an
@@ -340,9 +341,9 @@ func LoadModels(path string) ([]ModelConfig, error) {
 			return nil, fmt.Errorf("model %q: unknown harness %q", name, mc.Harness)
 		}
 		switch mc.ToolsMode {
-		case "", "native", "code", "both":
+		case "", "native", "ptc", "code", "both":
 		default:
-			return nil, fmt.Errorf("model %q: unknown tools_mode %q (native, code, or both)", name, mc.ToolsMode)
+			return nil, fmt.Errorf("model %q: unknown tools_mode %q (native or ptc)", name, mc.ToolsMode)
 		}
 		if mc.Temperature != nil && (*mc.Temperature < 0 || *mc.Temperature > 2) {
 			return nil, fmt.Errorf("model %q: temperature %v out of range (0–2)", name, *mc.Temperature)

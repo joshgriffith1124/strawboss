@@ -271,25 +271,20 @@ endpoint. Without one, every delegation fails at spawn.
    permission prompt" result.
 
 **Option B — DeepSeek Harness (dsh)**: powerful but young (developer
-preview), and its setup is currently manual:
+preview), and its setup is manual:
 
-1. `npm i -g @deepseek-ai/dsh@0.1.1-rc.2` — the version strawboss is
-   verified against; 0.1.5-rc.3 breaks the worker harness (NOTES.md)
-2. Install the ACP app packages into the acp profile, pinned to the SAME
-   version (append `@0.1.1-rc.2` to each — an unpinned spec resolves the
-   wrong dist-tag, and a global/profile version mismatch stops every dsh
-   worker at startup):
-   `dsh plugin --profile acp add @deepseek-ai/dsh-acp-demo
-   @deepseek-ai/dsh-acp @deepseek-ai/dsh-agent-spine-demo
-   @deepseek-ai/dsh-llm-deepseek @deepseek-ai/dsh-fs-sandbox
-   @deepseek-ai/dsh-sandbox-policy @deepseek-ai/dsh-system-prompt
-   @deepseek-ai/dsh-user-approval`
-3. Your `models.toml` entry points straight at the LLM:
+1. `npm i -g @deepseek-ai/dsh@0.2.1-rc.2` — the version strawboss is
+   verified against (dsh is prerelease-only; pin it explicitly). Nothing
+   else to install: the `acp` profile ships with dsh, and strawboss boots
+   it as `dsh --profile acp --patch <overlay>`. Upgrading from dsh 0.1:
+   move `~/.dsh/profiles/acp` aside first — it holds 0.1 packages.
+2. Your `models.toml` entry points straight at the LLM:
    `endpoint = "http://your-inference-host:8000/v1"`, `model` = the id
-   your server serves, `harness = "dsh"`. strawboss generates the worker
-   composition (`strawboss.cordis.yml`) into the profile on first use and
-   works around the wire quirks for you (an sglang/dsh tool-call
-   streaming incompatibility, reasoning-effort vocabulary clashes).
+   your server serves, `harness = "dsh"`. The server must speak Anthropic
+   Messages (`/v1/messages`) — dsh 0.2's only wire format. strawboss
+   writes its worker overlay (`strawboss.patch.yml`) into the profile on
+   first use and works around the wire quirks for you (thinking-request
+   shape, sglang tool-call stream nulls).
 
 **Option C — Claude Code workers (metered, for frontier roles only)**:
 not a replacement for local workers — a way to give a few roles

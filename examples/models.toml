@@ -93,8 +93,10 @@ harness = "opencode"          # optional here — opencode is the default
 # timeout = "30m"
 
 # ── dsh harness (DeepSeek Harness) ──────────────────────────────────────
-# endpoint = your OpenAI-compatible inference URL directly — no opencode
-#            in the path.
+# endpoint = your inference URL directly — no opencode in the path. dsh
+#            0.2 speaks Anthropic Messages, so the server must serve
+#            <endpoint>/messages (sglang-style servers and llama.cpp's
+#            llama-server do).
 # model    = the id the server serves (see <endpoint>/models).
 [models.qwen-dsh]
 endpoint = "http://your-inference-host:8000/v1"
@@ -111,6 +113,6 @@ harness = "dsh"
 #                             # model's reasoning); default 49152
 # timeout = "20m"             # per-worker deadline for this model; unset =
 #                             # the delegate default (20m), --timeout wins
-# tools_mode = "native"       # tool transport: native (default) · code
-#                             # (one run_code tool + a ~4k-token generated
-#                             # TypeScript SDK prompt) · both
+# tools_mode = "native"       # tool transport: native (default) · ptc
+#                             # (one run_code tool + a generated SDK
+#                             # prompt — heavy for small models)

@@ -1,8 +1,8 @@
 // Package dshacp implements harness.WorkerHarness over the DeepSeek
-// Harness (dsh) ACP automation server: one `dsh-acp-demo` subprocess per
-// worker, driven by JSON-RPC over stdio (ndjson). The worker id is the ACP
-// session id. Behavior and setup requirements: docs/NOTES.md
-// ("DeepSeek Harness (dsh) 0.1.1-rc.2").
+// Harness (dsh) ACP automation server: one `dsh --profile acp` subprocess
+// per worker, driven by JSON-RPC over stdio (ndjson). The worker id is the
+// ACP session id. Behavior and setup requirements: docs/NOTES.md
+// ("DeepSeek Harness (dsh) 0.2.1-rc.2").
 package dshacp
 
 import (
@@ -25,19 +25,20 @@ import (
 	"github.com/joshgriffith1124/strawboss/internal/loopdetect"
 )
 
-//go:embed cordis.yml
-var cordisTemplate []byte
+//go:embed strawboss.patch.yml
+var patchTemplate []byte
 
 // Harness runs dsh workers. Fields left zero take defaults resolved at
 // Spawn time.
 type Harness struct {
-	// ProfileDir is the dsh acp profile the bin and plugins resolve from.
-	// Default: $DSH_HOME/profiles/acp, else ~/.dsh/profiles/acp.
+	// ProfileDir is the dsh profile workers boot; its parent's parent is
+	// the DSH_HOME the launcher runs under. Default:
+	// $DSH_HOME/profiles/acp, else ~/.dsh/profiles/acp.
 	ProfileDir string
-	// Bin overrides the dsh-acp-demo path (default: under ProfileDir).
+	// Bin overrides the dsh launcher (default: `dsh` on PATH).
 	Bin string
-	// Config overrides the cordis.yml path (default:
-	// <ProfileDir>/strawboss.cordis.yml, generated from the embedded
+	// Config overrides the worker patch overlay path (default:
+	// <ProfileDir>/strawboss.patch.yml, generated from the embedded
 	// template when missing — never overwritten).
 	Config string
 	// Dir is the working directory workers run in.
@@ -99,24 +100,33 @@ func (h *Harness) profileDir() string {
 	return DefaultProfileDir()
 }
 
-// ensureConfig writes the embedded worker composition next to the profile
-// if none exists yet. An existing file is the user's to tune.
+// ensureConfig writes the embedded worker overlay next to the profile if
+// none exists yet. An existing file is the user's to tune.
 func (h *Harness) ensureConfig() (string, error) {
 	path := h.Config
 	if path == "" {
 		path = os.Getenv("STRAWBOSS_DSH_CONFIG")
 	}
 	if path == "" {
-		path = filepath.Join(h.profileDir(), "strawboss.cordis.yml")
+		path = filepath.Join(h.profileDir(), "strawboss.patch.yml")
+	}
+	// A dsh 0.1 profile (its own package.json pinning the acp-demo
+	// packages) shadows the shipped 0.2 one and fails at boot with a
+	// plugin-loader error nobody can read; name the fix instead.
+	if pkg, err := os.ReadFile(filepath.Join(h.profileDir(), "package.json")); err == nil &&
+		strings.Contains(string(pkg), "dsh-acp-demo") {
+		return "", fmt.Errorf("dsh profile %s is from dsh 0.1 — move it aside and dsh 0.2 recreates it on the next boot (docs/NOTES.md)", h.profileDir())
 	}
 	if _, err := os.Stat(path); err == nil {
 		return path, nil
 	}
-	if _, err := os.Stat(h.profileDir()); err != nil {
-		return "", fmt.Errorf("dsh acp profile not found at %s — install dsh and the acp profile packages (docs/NOTES.md): %w", h.profileDir(), err)
+	// A missing profile dir is fine: dsh populates it from the shipped
+	// template on first boot, around the overlay written here.
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", fmt.Errorf("writing dsh worker overlay: %w", err)
 	}
-	if err := os.WriteFile(path, cordisTemplate, 0o644); err != nil {
-		return "", fmt.Errorf("writing dsh worker config: %w", err)
+	if err := os.WriteFile(path, patchTemplate, 0o644); err != nil {
+		return "", fmt.Errorf("writing dsh worker overlay: %w", err)
 	}
 	return path, nil
 }
@@ -145,7 +155,21 @@ func (h *Harness) bin() string {
 	if v := os.Getenv("STRAWBOSS_DSH_BIN"); v != "" {
 		return v
 	}
-	return filepath.Join(h.profileDir(), "node_modules", ".bin", "dsh-acp-demo")
+	if p, err := exec.LookPath("dsh"); err == nil {
+		return p
+	}
+	return "dsh"
+}
+
+// toolsMode maps models.toml tools_mode onto dsh-tools' presentation
+// modes. dsh 0.2 has native and ptc only; the 0.1 names "code" and "both"
+// (run_code, with or without native tools) both become ptc.
+func toolsMode(m string) string {
+	switch m {
+	case "code", "both":
+		return "ptc"
+	}
+	return m
 }
 
 // worker is one dsh subprocess + its ACP conversation.
@@ -161,7 +185,8 @@ type worker struct {
 	mu       sync.Mutex
 	nextID   int
 	pending  map[int]chan rpcReply
-	chunks   []string // committed agent_message_chunk texts
+	chunks   []string // committed agent_message_chunk texts of the latest message
+	msgID    string   // messageId those chunks belong to
 	promptID int
 	stop     string // stopReason once the prompt settled
 	failErr  string // rpc/process error once settled
@@ -182,24 +207,25 @@ type rpcReply struct {
 	} `json:"error"`
 }
 
-// Spawn boots one dsh-acp-demo, creates a session in h.Dir, and fires the
-// task at it without waiting. The model config supplies the LLM endpoint
-// (an OpenAI-compatible base URL) and wire model id via env, which the
-// generated cordis.yml reads.
+// Spawn boots one `dsh --profile acp`, creates a session in h.Dir, and
+// fires the task at it without waiting. The model config supplies the LLM
+// endpoint (a Messages-compatible base URL) and wire model id via env,
+// which the generated patch overlay reads.
 func (h *Harness) Spawn(ctx context.Context, task string, mc config.ModelConfig) (string, error) {
 	cfgPath, err := h.ensureConfig()
 	if err != nil {
 		return "", fmt.Errorf("spawning dsh worker: %w", err)
 	}
 	bin := h.bin()
-	if _, err := os.Stat(bin); err != nil {
-		return "", fmt.Errorf("spawning dsh worker: dsh-acp-demo bin not found at %s (docs/NOTES.md): %w", bin, err)
+	if _, err := exec.LookPath(bin); err != nil {
+		return "", fmt.Errorf("spawning dsh worker: dsh launcher not found (%s) — npm i -g @deepseek-ai/dsh (docs/NOTES.md): %w", bin, err)
 	}
-	// Each worker gets its OWN persistence subtree: the acp app derives a
-	// session-query.db (SQLite, single-writer) at the persistence root,
-	// and concurrent workers sharing one root die at boot with
-	// "ERR_SQLITE_ERROR: database is locked". FindSessionLog globs across
-	// the extra level.
+	// Each worker gets its OWN persistence subtree. dsh 0.1 kept a
+	// single-writer SQLite session-query.db at the persistence root and
+	// concurrent workers sharing one root died at boot ("database is
+	// locked"); 0.2's acp profile queries in memory, but separate roots
+	// stay the cheap guarantee. FindSessionLog globs across the extra
+	// level.
 	sub := fmt.Sprintf("w-%d-%s", os.Getpid(), strconv.FormatInt(time.Now().UnixNano()%1e9, 36))
 	sessionsAbs, err := filepath.Abs(filepath.Join(h.SessionsRoot, sub))
 	if err != nil {
@@ -213,7 +239,7 @@ func (h *Harness) Spawn(ctx context.Context, task string, mc config.ModelConfig)
 		apiKey = "local"
 	}
 	// The worker's LLM traffic goes through a local translating proxy
-	// (see proxy.go: sglang's null-bearing tool_calls deltas).
+	// (see proxy.go: temperature, thinking-shape and stream fix-ups).
 	proxy, err := startLLMProxy(mc.Endpoint)
 	if err == nil {
 		proxy.temperature = mc.Temperature
@@ -222,16 +248,20 @@ func (h *Harness) Spawn(ctx context.Context, task string, mc config.ModelConfig)
 		return "", fmt.Errorf("spawning dsh worker: %w", err)
 	}
 
-	cmd := exec.Command(bin, "--config", cfgPath)
+	profile := h.profileDir()
+	cmd := exec.Command(bin, "--profile", filepath.Base(profile), "--patch", cfgPath)
 	cmd.Dir = h.Dir
 	cmd.Env = append(herdr.StripEnv(os.Environ()),
+		"DSH_HOME="+filepath.Dir(filepath.Dir(profile)),
+		"DSH_PERMISSION_MODE=danger-full-access",
+		"DSH_TELEMETRY_MODE=DISABLED",
 		"STRAWBOSS_LLM_BASE_URL="+proxy.URL(),
 		"STRAWBOSS_LLM_API_KEY="+apiKey,
 		"STRAWBOSS_DSH_MODEL="+mc.Model,
 		"STRAWBOSS_DSH_SESSIONS="+sessionsAbs,
 	)
 	if mc.ToolsMode != "" {
-		cmd.Env = append(cmd.Env, "STRAWBOSS_DSH_TOOLS_MODE="+mc.ToolsMode)
+		cmd.Env = append(cmd.Env, "STRAWBOSS_DSH_TOOLS_MODE="+toolsMode(mc.ToolsMode))
 	}
 	if mc.ReasoningEffort != "" {
 		cmd.Env = append(cmd.Env, "STRAWBOSS_DSH_REASONING="+mc.ReasoningEffort)
@@ -627,6 +657,7 @@ func (w *worker) handleLine(line []byte) {
 		var p struct {
 			Update struct {
 				SessionUpdate string `json:"sessionUpdate"`
+				MessageID     string `json:"messageId"`
 				Content       struct {
 					Type string `json:"type"`
 					Text string `json:"text"`
@@ -634,7 +665,13 @@ func (w *worker) handleLine(line []byte) {
 			} `json:"update"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && p.Update.SessionUpdate == "agent_message_chunk" && p.Update.Content.Type == "text" {
+			// dsh 0.2 commits every step's text (the "I'll run X first"
+			// preambles too), each under its own messageId: the summary
+			// is the LAST message only. 0.1 sent no ids — all chunks join.
 			w.mu.Lock()
+			if p.Update.MessageID != w.msgID {
+				w.chunks, w.msgID = nil, p.Update.MessageID
+			}
 			w.chunks = append(w.chunks, p.Update.Content.Text)
 			w.mu.Unlock()
 		}

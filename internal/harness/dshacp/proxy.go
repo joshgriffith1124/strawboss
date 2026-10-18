@@ -23,6 +23,10 @@ import (
 // traffic runs through a local reverse proxy that deletes null id/type/
 // function.name fields from tool_calls entries in SSE data chunks;
 // everything else streams through unchanged.
+//
+// Since dsh 0.2 workers speak Anthropic Messages (/v1/messages), where the
+// proxy also normalizes the thinking request shape (see fixThinking) and
+// forces a configured temperature.
 
 // Transport dials LLM endpoints IPv4-first, walking the whole address
 // list: LAN model hosts accumulate stale AAAA/hosts entries on boxes with
@@ -76,14 +80,15 @@ type llmProxy struct {
 	srv      *http.Server
 	ln       net.Listener
 	upstream *url.URL
-	// temperature, when set, is written into every chat-completions
-	// request body: dsh's adapter has no temperature setting, and a
-	// server left to the model's generation_config samples GLM at 1.0.
+	// temperature, when set, is written into every chat-completions or
+	// messages request body: dsh's adapter has no temperature setting,
+	// and a server left to the model's generation_config samples GLM at
+	// 1.0.
 	temperature *float64
 }
 
 // startLLMProxy listens on a random localhost port, forwarding to the
-// OpenAI-compatible endpoint base URL.
+// model endpoint base URL.
 func startLLMProxy(endpoint string) (*llmProxy, error) {
 	up, err := url.Parse(strings.TrimRight(endpoint, "/"))
 	if err != nil {
@@ -111,15 +116,28 @@ func (p *llmProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out.Scheme = p.upstream.Scheme
 	out.Host = p.upstream.Host
 	out.Path = p.upstream.Path + r.URL.Path
+	// dsh's Messages adapter appends /v1/messages to its base URL (the
+	// proxy root), while models.toml endpoints conventionally end in /v1:
+	// don't double the segment.
+	if base, ok := strings.CutSuffix(p.upstream.Path, "/v1"); ok && strings.HasPrefix(r.URL.Path, "/v1/") {
+		out.Path = base + r.URL.Path
+	}
 	body := io.Reader(r.Body)
 	length := r.ContentLength
-	if p.temperature != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/chat/completions") {
+	chat := strings.HasSuffix(r.URL.Path, "/chat/completions")
+	messages := strings.HasSuffix(r.URL.Path, "/messages")
+	if r.Method == http.MethodPost && (messages || (chat && p.temperature != nil)) {
 		raw, err := io.ReadAll(r.Body)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		raw = setTemperature(raw, *p.temperature)
+		if p.temperature != nil {
+			raw = setTemperature(raw, *p.temperature)
+		}
+		if messages {
+			raw = fixThinking(raw)
+		}
 		body, length = strings.NewReader(string(raw)), int64(len(raw))
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, out.String(), body)
@@ -179,6 +197,40 @@ func setTemperature(body []byte, t float64) []byte {
 	}
 	val, _ := json.Marshal(t)
 	obj["temperature"] = val
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// fixThinking rewrites a Messages request's budget-less
+// `thinking: {type: "enabled"}` to `{type: "adaptive"}`. dsh's adapter
+// sends the former with the effort in output_config.effort (DeepSeek's
+// API accepts it); Anthropic-faithful servers (the GX10's tensorfold
+// build) reject it with "thinking.budget_tokens must be positive", and
+// accept adaptive + effort, reasoning as asked. Anything else — disabled,
+// an explicit budget, no thinking field, a non-object body — passes
+// through unchanged.
+func fixThinking(body []byte) []byte {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(body, &obj) != nil || obj == nil || obj["thinking"] == nil {
+		return body
+	}
+	var th map[string]json.RawMessage
+	if json.Unmarshal(obj["thinking"], &th) != nil || th == nil || th["budget_tokens"] != nil {
+		return body
+	}
+	var typ string
+	if json.Unmarshal(th["type"], &typ) != nil || typ != "enabled" {
+		return body
+	}
+	th["type"] = json.RawMessage(`"adaptive"`)
+	val, err := json.Marshal(th)
+	if err != nil {
+		return body
+	}
+	obj["thinking"] = val
 	out, err := json.Marshal(obj)
 	if err != nil {
 		return body

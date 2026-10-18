@@ -142,3 +142,52 @@ func TestProxyForcesTemperature(t *testing.T) {
 		t.Errorf("non-JSON body changed: %q", got)
 	}
 }
+
+// Messages requests: dsh's budget-less thinking "enabled" becomes
+// "adaptive" (the effort rides in output_config), explicit budgets and
+// "disabled" pass through, and a /v1 endpoint isn't doubled by dsh's
+// own /v1/messages suffix.
+func TestProxyMessagesThinkingAndPath(t *testing.T) {
+	var gotBody, gotPath string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotBody, gotPath = string(b), r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+
+	p, err := startLLMProxy(upstream.URL + "/v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	for _, tc := range []struct{ in, wantThinking string }{
+		{`{"model":"m","thinking":{"type":"enabled"},"output_config":{"effort":"high"}}`, `{"type":"adaptive"}`},
+		{`{"model":"m","thinking":{"type":"enabled","budget_tokens":2000}}`, `{"budget_tokens":2000,"type":"enabled"}`},
+		{`{"model":"m","thinking":{"type":"disabled"}}`, `{"type":"disabled"}`},
+	} {
+		resp, err := http.Post(p.URL()+"/v1/messages", "application/json", strings.NewReader(tc.in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if gotPath != "/v1/messages" {
+			t.Errorf("upstream path = %q, want /v1/messages", gotPath)
+		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(gotBody), &body); err != nil {
+			t.Fatalf("upstream body not JSON: %q", gotBody)
+		}
+		var th any
+		_ = json.Unmarshal(body["thinking"], &th)
+		norm, _ := json.Marshal(th)
+		if string(norm) != tc.wantThinking {
+			t.Errorf("%s: thinking = %s, want %s", tc.in, norm, tc.wantThinking)
+		}
+		if tc.wantThinking == `{"type":"adaptive"}` && string(body["output_config"]) != `{"effort":"high"}` {
+			t.Errorf("output_config lost: %s", gotBody)
+		}
+	}
+}

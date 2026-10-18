@@ -1,0 +1,64 @@
+# Strawboss dsh worker overlay — a patch layer over the shipped acp profile
+# (dsh-base + dsh-acp-app), passed per spawn as
+# `dsh --profile acp --patch <this file>`. strawboss writes it into the
+# profile dir when missing and never overwrites it, so edit freely.
+# Env-parameterized per spawn: STRAWBOSS_LLM_BASE_URL (the worker's local
+# proxy in front of the model endpoint), STRAWBOSS_LLM_API_KEY,
+# STRAWBOSS_DSH_MODEL, STRAWBOSS_DSH_SESSIONS, STRAWBOSS_DSH_REASONING,
+# STRAWBOSS_DSH_MAXTOKENS, STRAWBOSS_DSH_TOOLS_MODE.
+#
+# Sandbox and approval come from DSH_PERMISSION_MODE=danger-full-access,
+# set by the harness: the shipped profile derives sandbox-policy mode AND
+# approval policy "never" (never ASK — auto-reject) from it, so nothing
+# can block an unattended worker — the never-block rule the supervisor
+# lives under. DSH_TELEMETRY_MODE=DISABLED keeps session telemetry off
+# the network.
+
+# Every dsh model talks Anthropic Messages (dsh-llm-deepseek's only wire
+# format since 0.1.5); sglang-style servers and llama.cpp both serve
+# /v1/messages. Model ids pass through to the wire unchanged.
+- id: llm-deepseek
+  config:
+    baseURL: !!js process.env.STRAWBOSS_LLM_BASE_URL
+    apiKeyEnv: STRAWBOSS_LLM_API_KEY
+    reasoningEffort: !!js process.env.STRAWBOSS_DSH_REASONING ?? 'off'
+    maxTokens: !!js "Number(process.env.STRAWBOSS_DSH_MAXTOKENS ?? 16384)"
+
+- id: acp
+  config:
+    provider: deepseek-official
+    model: !!js process.env.STRAWBOSS_DSH_MODEL
+
+# Uncompressed, so the TUI can tail the session log as it grows.
+- id: session-persistence-jsonl
+  config:
+    root: !!js process.env.STRAWBOSS_DSH_SESSIONS
+    compression: none
+
+# DeepSeek-API-only request extensions (an incremental session-log upload
+# and a plugin inventory as extra top-level request fields) — dead weight
+# against a local server.
+- id: deepseek-llm-api-extensions
+  disabled: true
+- id: session-log-deepseek
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      You are a coding worker powered by the {{model}} model, executing one
+      delegated task. Complete the task, verify by running the code or
+      tests, and reply with a brief factual summary.
+
+- id: bash-sandbox
+  config:
+    timeoutMs: 120000
+
+# Tool transport per spawn (models.toml tools_mode): native tools, or ptc
+# (one run_code tool plus a generated SDK prompt — heavy for small local
+# models, hence opt-in).
+- id: tools
+  config:
+    mode: !!js process.env.STRAWBOSS_DSH_TOOLS_MODE ?? 'native'

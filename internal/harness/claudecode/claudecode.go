@@ -23,6 +23,7 @@ import (
 	"github.com/joshgriffith1124/strawboss/internal/config"
 	"github.com/joshgriffith1124/strawboss/internal/harness"
 	"github.com/joshgriffith1124/strawboss/internal/supervisor"
+	"github.com/joshgriffith1124/strawboss/internal/textutil"
 )
 
 // DefaultTools is the worker's --allowedTools when its model config sets
@@ -149,13 +150,13 @@ func (w *worker) pump(f *os.File) {
 		switch e := ev.(type) {
 		case supervisor.AssistantEvent:
 			if t := strings.TrimSpace(e.Thinking); t != "" {
-				write(record{Kind: "reasoning", Text: clip(t, 400)})
+				write(record{Kind: "reasoning", Text: textutil.Trunc(t, 400)})
 			}
 			if t := strings.TrimSpace(e.Text); t != "" {
 				w.mu.Lock()
 				w.lastText = t
 				w.mu.Unlock()
-				write(record{Kind: "text", Text: clip(t, 2000)})
+				write(record{Kind: "text", Text: textutil.Trunc(t, 2000)})
 			}
 			for _, tu := range e.ToolUses {
 				write(record{Kind: "tool", Text: toolLine(tu)})
@@ -170,7 +171,7 @@ func (w *worker) pump(f *os.File) {
 		case supervisor.ToolResultsEvent:
 			for _, r := range e.Results {
 				if r.IsError {
-					write(record{Kind: "error", Text: clip(firstLine(r.Content), 200)})
+					write(record{Kind: "error", Text: textutil.Trunc(firstLine(r.Content), 200)})
 				}
 			}
 		case supervisor.ResultEvent:
@@ -223,7 +224,7 @@ func (w *worker) outcome() (harness.Status, string) {
 	case w.exitErr != nil:
 		msg := "claude worker exited: " + w.exitErr.Error()
 		if s := strings.TrimSpace(w.stderr); s != "" {
-			msg += ": " + clip(s, 300)
+			msg += ": " + textutil.Trunc(s, 300)
 		}
 		return harness.StatusFailed, msg
 	}
@@ -311,10 +312,7 @@ func (h *Harness) Result(ctx context.Context, workerID string) (harness.Result, 
 		return harness.Result{}, ctx.Err()
 	}
 	status, text := w.outcome()
-	summary := text
-	if len(summary) > maxSummaryBytes {
-		summary = summary[:maxSummaryBytes] + "…"
-	}
+	summary := textutil.Trunc(text, maxSummaryBytes)
 	report := ""
 	if status == harness.StatusDone {
 		report = text
@@ -345,7 +343,7 @@ func (h *Harness) PID(workerID string) int {
 // telling argument.
 func toolLine(tu supervisor.ToolUse) string {
 	if cmd, ok := tu.BashCommand(); ok {
-		return "Bash " + clip(firstLine(cmd), 160)
+		return "Bash " + textutil.Trunc(firstLine(cmd), 160)
 	}
 	var in struct {
 		FilePath string `json:"file_path"`
@@ -355,7 +353,7 @@ func toolLine(tu supervisor.ToolUse) string {
 	_ = json.Unmarshal(tu.Input, &in)
 	for _, arg := range []string{in.FilePath, in.Pattern, in.Path} {
 		if arg != "" {
-			return tu.Name + " " + clip(arg, 160)
+			return tu.Name + " " + textutil.Trunc(arg, 160)
 		}
 	}
 	return tu.Name
@@ -364,13 +362,6 @@ func toolLine(tu supervisor.ToolUse) string {
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		return s[:i]
-	}
-	return s
-}
-
-func clip(s string, n int) string {
-	if len(s) > n {
-		return s[:n] + "…"
 	}
 	return s
 }

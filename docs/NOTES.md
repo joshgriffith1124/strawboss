@@ -1569,6 +1569,7 @@ subscription terms before relying on it.
 so it can be registered as **Settings → Agents → Add custom agent →
 Protocol ACP, command `dsh acp`** for hands-on local work outside
 delegation. Only the handshake has been verified; a full kandev session on
-it has not. kandev's own OpenCode is the managed v2 package and does not
-read the 1.19.3 install's spark-a provider config. To use that config,
-register `opencode acp` as a custom ACP agent the same way.
+it has not. kandev's own OpenCode is the managed v2 package
+(`@opencode/cli`), not the 1.19.3 install; whether it picks up the spark-a
+provider config is unverified. Registering `opencode acp` as a custom ACP
+agent uses the existing install.

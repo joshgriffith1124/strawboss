@@ -6,6 +6,7 @@
 //	strawboss           launch the TUI
 //	strawboss chat      console supervisor driver
 //	strawboss delegate  the command the supervisor calls to spawn a worker
+//	strawboss mcp       the same, as a stdio MCP server for other hosts
 //	strawboss version   print version
 package main
 
@@ -43,6 +44,8 @@ func main() {
 		err = runModels(args, os.Stdout)
 	case "check":
 		err = runCheck(args, os.Stdout)
+	case "mcp":
+		err = runMCP(args, os.Stdin, os.Stdout)
 	case "version":
 		fmt.Println("strawboss", version)
 	case "-h", "--help", "help":
@@ -68,6 +71,7 @@ func usage(w *os.File) {
   stats      per-model success rate and routing scorecard from the JSONL history
   models     each model's tier, availability and busy slots right now (--json for JSON)
   check      run the project's verify command; one line plus a short failing tail
+  mcp        stdio MCP server exposing delegate + models (for kandev or any MCP host)
   version    print version
 `)
 }

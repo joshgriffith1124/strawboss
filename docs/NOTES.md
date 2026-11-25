@@ -1515,3 +1515,60 @@ a new prompt is `permission.asked` (`permission.replied` on answer; v2
 variants `permission.v2.asked`/`replied` also exist), but the harness
 deliberately polls the list endpoint — event-driven handling would couple
 the result path to the SSE stream.
+
+## kandev as the coding UI: `strawboss mcp` (verified 2026-11-25, kandev v0.103.1, Claude Code CLI)
+
+kandev (github.com/kdlbs/kandev) is a web UI that runs agent CLIs in
+per-task worktrees, mostly over ACP. Strawboss stays the delegation backend:
+a Claude Code session inside kandev is the supervisor and reaches workers
+through `strawboss mcp`. That is a stdio MCP server whose `delegate` tool
+re-executes `strawboss delegate`, so routing, probing, escalation, verify,
+the registry and the short result format are all unchanged. A second tool,
+`models`, wraps `strawboss models`.
+
+- **Run id / metered gate.** When `STRAWBOSS_RUN` is unset, the server
+  mints or reuses the project's run id (`live.RunID`, keyed by its
+  directory). Delegate then treats every call as coming from a supervisor:
+  metered models are reachable only through a role (invariant 4). A TUI
+  started in the same directory replays these workers.
+- **Directory.** The default is the server's cwd, or `--dir`. A tool
+  call's `dir` overrides it; a relative `dir` resolves against the default.
+- **Cancellation.** A `notifications/cancelled` message, or the client
+  closing stdin, sends SIGINT to the delegate child, and delegate aborts
+  its workers. A `printf … | strawboss mcp` smoke test therefore cancels
+  as soon as it reaches EOF, so keep stdin open: `(printf …; sleep 20) |`.
+- **Verified end to end** with
+  `env -u ANTHROPIC_API_KEY claude -p --mcp-config … --allowedTools mcp__strawboss__delegate`:
+  a scratch-repo task ran on deepseek-flash, verify passed, and the
+  registry events carry the minted run id.
+
+kandev setup (UI steps, not yet run):
+
+1. **Settings → Workspaces → <ws> → MCP servers → add custom → Executable**:
+   command `/home/josh/.local/bin/strawboss` (or wherever it is installed),
+   argument `mcp`. Select it on the Claude Code profile used as supervisor.
+2. On that profile, allow `mcp__strawboss__delegate` and
+   `mcp__strawboss__models` so it never blocks on a permission prompt
+   (invariant 6).
+3. Supervisor guidance: the tool description covers the basics. For the
+   full strawboss prompt (tiers, roles, when to delegate), paste the output
+   of `live.BuildSystemPrompt` + `RolesPrompt` into the profile's custom
+   prompt or the repo's CLAUDE.md.
+4. MCP tool timeout: delegate blocks until every worker finishes, which
+   can take longer than 20m. If the client cuts the call off, raise Claude
+   Code's `MCP_TOOL_TIMEOUT` in the profile env.
+
+Open question (invariant 1): kandev drives Claude Code through
+`@agentclientprotocol/claude-agent-acp`, which is built on the Agent SDK.
+Strawboss itself uses no SDK, but the supervisor would run on the
+subscription login through it. Confirm it stays $0 and within the
+subscription terms before relying on it.
+
+**dsh in kandev directly.** `dsh acp` answers ACP `initialize` (protocol
+1, agent `deepseek-harness-acp`, MCP over HTTP, session close/list/resume),
+so it can be registered as **Settings → Agents → Add custom agent →
+Protocol ACP, command `dsh acp`** for hands-on local work outside
+delegation. Only the handshake has been verified; a full kandev session on
+it has not. kandev's own OpenCode is the managed v2 package and does not
+read the 1.19.3 install's spark-a provider config. To use that config,
+register `opencode acp` as a custom ACP agent the same way.

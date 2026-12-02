@@ -1545,7 +1545,7 @@ the registry and the short result format are all unchanged. A second tool,
 kandev setup (UI steps, not yet run):
 
 1. **Settings → Workspaces → <ws> → MCP servers → add custom → Executable**:
-   command `/home/josh/.local/bin/strawboss` (or wherever it is installed),
+   command `~/.local/bin/strawboss` (or wherever it is installed),
    argument `mcp`. Select it on the Claude Code profile used as supervisor.
 2. On that profile, allow `mcp__strawboss__delegate` and
    `mcp__strawboss__models` so it never blocks on a permission prompt

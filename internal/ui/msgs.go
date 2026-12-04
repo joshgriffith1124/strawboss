@@ -285,6 +285,24 @@ type ImagePastedMsg struct {
 // clipboard holds no image.
 var ErrNoImage = errors.New("no image on the clipboard")
 
+// ShellCommandMsg is emitted BY the UI when the user submits a "!cmd"
+// line; the program driver (live) runs it in the project directory. The
+// UI never starts processes itself.
+type ShellCommandMsg struct{ Command string }
+
+// ShellOutputMsg is one chunk of a running "!cmd" command's combined
+// stdout+stderr, appended to the current shell chat item.
+type ShellOutputMsg struct{ Text string }
+
+// ShellDoneMsg ends a "!cmd" command: its exit code (or the spawn error),
+// how long it took, and whether it was killed (Esc or the timeout).
+type ShellDoneMsg struct {
+	ExitCode int
+	Err      string
+	Duration time.Duration
+	Killed   bool
+}
+
 // InterruptMsg is emitted by the UI on esc.
 type InterruptMsg struct{}
 

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -54,6 +55,14 @@ type chatItem struct {
 	// tool fields
 	toolID  string
 	isError bool
+	// shell fields: kind "shell" carries the command in text ("$ cmd"),
+	// its streamed output, and the done status.
+	output    string
+	shellDone bool
+	exitCode  int
+	killed    bool
+	errText   string
+	dur       time.Duration
 }
 
 // workerRow is the UI's view of one worker.
@@ -261,6 +270,11 @@ type Model struct {
 	// When nil, the UI notes that no supervisor is attached (demo mode).
 	OnPrompt    func(text string, images []Image)
 	OnInterrupt func()
+	// OnShellCommand/OnShellCancel connect the chat's "!cmd" mode to the
+	// live orchestrator, which owns the process (the UI never runs one).
+	// nil in demo mode.
+	OnShellCommand func(cmd string)
+	OnShellCancel  func()
 	// OnPasteImage grabs the next clipboard image (ctrl+v / alt+v in
 	// chat). It runs OUTSIDE the Update loop (returned as a tea.Cmd) and
 	// reports back via ImagePastedMsg; nil in demo mode.
@@ -334,6 +348,9 @@ type Model struct {
 	// pending holds images pasted into the chat input; the next prompt
 	// sends them, and backspace on an empty input line drops the last.
 	pending []Image
+	// shellRunning is true while a "!cmd" runs; only one at a time, and
+	// Esc cancels it instead of interrupting the supervisor.
+	shellRunning bool
 
 	// token economy: committed totals (from turn results) plus a live
 	// bucket for the running turn (per-call estimates, replaced by the
@@ -885,6 +902,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.showToast("demo replay — fresh sessions aren't wired to a live supervisor")
 		}
 		return m, nil
+	case ShellCommandMsg:
+		if m.OnShellCommand != nil {
+			m.OnShellCommand(msg.Command)
+		} else {
+			// Nothing runs in demo mode; the note explains the shell item.
+			// The item stays open so replayed output/done msgs can still
+			// render into it, but the slot is free for the next command.
+			m.chat = append(m.chat, chatItem{kind: "note", when: time.Now(), text: "demo replay — shell isn't wired"})
+			m.shellRunning = false
+		}
+		return m, nil
+	case ShellOutputMsg:
+		if it := m.shellItem(); it != nil && !it.shellDone {
+			it.output = appendShellOutput(it.output, msg.Text)
+		}
+		return m, Listen(m.feed)
+	case ShellDoneMsg:
+		if it := m.shellItem(); it != nil && !it.shellDone {
+			it.shellDone, it.exitCode, it.errText = true, msg.ExitCode, msg.Err
+			it.killed, it.dur = msg.Killed, msg.Duration
+		}
+		m.shellRunning = false
+		return m, Listen(m.feed)
 	case InterruptMsg:
 		if m.OnInterrupt != nil {
 			m.OnInterrupt()
@@ -1358,6 +1398,17 @@ func (m Model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "esc":
 		if m.tab == tabChat {
+			// A running "!cmd" owns Esc: stop it, never interrupt the
+			// supervisor's turn (the shell is not a supervisor turn).
+			if m.shellRunning {
+				if m.OnShellCancel != nil {
+					m.OnShellCancel()
+				} else {
+					m.chat = append(m.chat, chatItem{kind: "note", when: time.Now(),
+						text: "demo replay — shell cancel isn't wired"})
+				}
+				return m, nil
+			}
 			if m.focus == focusSup {
 				return m, func() tea.Msg { return InterruptMsg{} }
 			}
@@ -1407,10 +1458,29 @@ func (m Model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		case "enter":
-			text := normalizeDroppedPaths(strings.TrimSpace(m.input.Value()))
-			if text == "" && len(m.pending) == 0 {
+			raw := strings.TrimSpace(m.input.Value())
+			if raw == "" && len(m.pending) == 0 {
 				return m, nil
 			}
+			// Claude-Code-style "!cmd": run a shell command in the project
+			// directory instead of sending a prompt. Pending images stay
+			// pending for the next prompt.
+			if strings.HasPrefix(raw, "!") {
+				cmd := strings.TrimSpace(raw[1:])
+				if cmd == "" {
+					return m, nil // a bare "!" does nothing
+				}
+				if m.shellRunning {
+					m.showToast("a shell command is already running")
+					return m, nil
+				}
+				m.input.SetValue("")
+				m.chatScroll = 0
+				m.shellRunning = true
+				m.chat = append(m.chat, chatItem{kind: "shell", when: time.Now(), text: "$ " + cmd})
+				return m, func() tea.Msg { return ShellCommandMsg{Command: cmd} }
+			}
+			text := normalizeDroppedPaths(raw)
 			m.input.SetValue("")
 			m.chatScroll = 0 // sending re-joins the live tail
 			if text == "/new" {
@@ -1614,6 +1684,35 @@ func squeezeSpace(s string, cap int) string {
 		s = s[:cap]
 	}
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// shellItem is the chat's current shell block: the newest "shell" item.
+func (m *Model) shellItem() *chatItem {
+	for i := len(m.chat) - 1; i >= 0; i-- {
+		if m.chat[i].kind == "shell" {
+			return &m.chat[i]
+		}
+	}
+	return nil
+}
+
+// shellOutputCap bounds the output kept on the UI side (the chat shows at
+// most the last 40 lines anyway); the live orchestrator keeps its own
+// capped copy for the next prompt. A "!yes" must not grow memory forever.
+const shellOutputCap = 64 * 1024
+
+// appendShellOutput appends a chunk, trimming the oldest bytes past the
+// cap on a UTF-8 boundary so the stored text stays printable.
+func appendShellOutput(out, delta string) string {
+	out += delta
+	if len(out) > shellOutputCap {
+		cut := len(out) - shellOutputCap
+		for cut < len(out) && !utf8.RuneStart(out[cut]) {
+			cut++
+		}
+		out = out[cut:]
+	}
+	return out
 }
 
 func firstLine(s string) string {

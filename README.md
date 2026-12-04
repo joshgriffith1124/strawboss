@@ -84,6 +84,10 @@ workers, and any loop stay up.
   terminal passes it through) — screenshots go in as image blocks, like
   the Claude Code TUI. Reads the clipboard via PowerShell on WSL,
   `osascript` on macOS, `wl-paste` or `xclip` on Linux
+- Bash mode: type `!cmd` in the chat to run a shell command in the
+  project directory without sending a prompt. Its output shows in the
+  chat and is attached (capped) to your next prompt; `Esc` stops it and
+  its child processes
 - Token economy: plan vs. free-local split, notional API value (split by
   model on the Analytics tab, with metered Claude workers on their own
   line), real plan-window gauges (5h/7d) parsed from the stream

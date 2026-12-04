@@ -152,6 +152,11 @@ func (o *Orchestrator) SwitchSession(session, run string) {
 // worker table, zero ledger), and any budget stop from the old run
 // lifts. The new conversation starts on the next prompt.
 func (o *Orchestrator) NewSession() {
+	// Shell output belongs to the abandoned conversation, even if minting
+	// the fresh run fails below.
+	o.mu.Lock()
+	o.shellNotes = nil
+	o.mu.Unlock()
 	run, err := RunID(o.StateDir, o.Driver.Dir, true)
 	if err != nil {
 		o.emitAsync(ui.RawLogMsg{Source: "app", Line: "fresh session: " + err.Error()})

@@ -104,6 +104,13 @@ type Orchestrator struct {
 	// supervisor once the turn ends. Both under mu.
 	turnBusy, promptStale bool
 
+	// shell "!cmd" state (shell.go): at most one command at a time, its
+	// cancel func while it runs, and the capped notes accumulated for the
+	// next prompt. All under mu.
+	shellRunning bool
+	shellCancel  context.CancelFunc
+	shellNotes   []string
+
 	stream     *supervisor.Stream // the persistent supervisor process, if running
 	servers    []*managedServer   // managed opencode serve children
 	subscribed map[string]bool    // opencode endpoints with an event subscriber
@@ -170,6 +177,19 @@ func (o *Orchestrator) Feed() <-chan tea.Msg { return o.feed }
 // OnPrompt queues a user prompt for the supervisor (ui hook). Pasted
 // images (if any) ride along as attachments on the same message.
 func (o *Orchestrator) OnPrompt(text string, images []ui.Image) {
+	// Shell notes ride the next prompt: the supervisor learns what the
+	// operator ran in the project directory, once — running a command
+	// alone never starts a turn. A slash command keeps them for the prompt
+	// after it: prepended text would stop the CLI reading it as a command.
+	if !strings.HasPrefix(strings.TrimSpace(text), "/") {
+		o.mu.Lock()
+		notes := o.shellNotes
+		o.shellNotes = nil
+		o.mu.Unlock()
+		if len(notes) > 0 {
+			text = strings.Join(notes, "\n") + "\n\n" + text
+		}
+	}
 	supImages := make([]supervisor.Image, 0, len(images))
 	for _, img := range images {
 		supImages = append(supImages, supervisor.Image{MediaType: img.MediaType, Data: img.Data})

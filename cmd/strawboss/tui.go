@@ -266,6 +266,10 @@ func buildLive(stateDir, modelsPath string, fresh bool, rolesMode string) (ui.Mo
 	m := ui.New(feed)
 	m.OnPrompt = o.OnPrompt
 	m.OnInterrupt = o.OnInterrupt
+	// "!cmd" bash mode: the orchestrator runs the command in the project
+	// directory and streams its output; Esc cancels it.
+	m.OnShellCommand = o.OnShellCommand
+	m.OnShellCancel = o.OnShellCancel
 	// Clipboard paste: read + fit off the Update loop; the result comes
 	// back as a ui.ImagePastedMsg. A missing clipboard tool or empty
 	// image becomes a toast, never a crash.

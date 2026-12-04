@@ -32,6 +32,9 @@ func (m Model) viewChatColumn(w, h int) string {
 		inputH++
 	}
 	hint := m.slashHint(w)
+	if m.shellRunning {
+		hint = m.shellRunningHint(w)
+	}
 	if hint != "" {
 		inputH++
 	}
@@ -77,6 +80,8 @@ func (m Model) viewChatColumn(w, h int) string {
 				style = sErr
 			}
 			b.WriteString("  " + style.Render(truncPlain(it.text, w-4)) + "\n")
+		case "shell":
+			b.WriteString(shellBlock(it, w))
 		}
 	}
 	if m.streaming != "" {
@@ -259,7 +264,61 @@ func (m Model) slashHint(w int) string {
 			parts = append(parts, sTeal.Render(c))
 		}
 	}
-	return " " + sFaint.Render("⇥ ") + strings.Join(parts, sFaint.Render(" · "))
+	hint := " " + sFaint.Render("⇥ ") + strings.Join(parts, sFaint.Render(" · "))
+	// The slash strip is also where "!" gets discovered: a shell command
+	// runs in the project directory like Claude Code's bash mode.
+	if bang := sFaint.Render("  !cmd shell"); lipgloss.Width(hint)+lipgloss.Width(bang) <= w {
+		hint += bang
+	}
+	return hint
+}
+
+// shellRunningHint is the status strip above the input while a "!cmd"
+// runs: what is running, and that Esc stops it.
+func (m Model) shellRunningHint(w int) string {
+	cmd := ""
+	if it := m.shellItem(); it != nil {
+		cmd = it.text
+	}
+	line := " " + sRun.Render(glyphRun) + " " + sDim.Render("running "+truncPlain(cmd, w-24)) +
+		sFaint.Render(" · Esc stops")
+	if lipgloss.Width(line) > w {
+		line = clipTo(line, w)
+	}
+	return line
+}
+
+// shellBlock renders a "!cmd" chat item: the command line, its output
+// (the last 40 lines, with a marker for the rest), and the done status —
+// dim/mono like tool output, with red for a failure or a kill.
+func shellBlock(it chatItem, w int) string {
+	var b strings.Builder
+	b.WriteString("  " + sDim.Render(hardWrap(it.text, w-4)) + "\n")
+	if out := strings.TrimRight(it.output, "\n"); out != "" {
+		lines := strings.Split(out, "\n")
+		if len(lines) > 40 {
+			b.WriteString("      " + sFaint.Render(fmt.Sprintf("… %d earlier lines", len(lines)-40)) + "\n")
+			lines = lines[len(lines)-40:]
+		}
+		for _, ln := range lines {
+			b.WriteString("      " + sFaint.Render(hardWrap(ln, w-6)) + "\n")
+		}
+	}
+	if it.shellDone {
+		status, failed := fmt.Sprintf("exit %d · %.1fs", it.exitCode, it.dur.Seconds()), it.exitCode != 0
+		switch {
+		case it.errText != "":
+			status, failed = "error: "+it.errText, true
+		case it.killed:
+			status, failed = "killed", true
+		}
+		style := sDim
+		if failed {
+			style = sErr
+		}
+		b.WriteString("      " + style.Render(truncPlain(status, w-6)) + "\n")
+	}
+	return b.String()
 }
 
 // toolBlock renders an inline tool line that WRAPS instead of vanishing

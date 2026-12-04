@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -22,6 +23,34 @@ type modelScore struct {
 	Rescued  int            // failed here, and the SAME task in the SAME run later finished done on a DIFFERENT model
 	Median   time.Duration  // median DurationMS of this model's DONE workers; 0 when none
 	Bands    map[int][2]int // band -> {done, attempts}
+}
+
+// statsModelJSON is one row of `strawboss stats --json`: the same per-model
+// data as the text scorecard, with the median duration in seconds.
+type statsModelJSON struct {
+	Model         string  `json:"model"`
+	Tasks         int     `json:"tasks"`
+	Done          int     `json:"done"`
+	Fail          int     `json:"fail"`
+	OkPct         int     `json:"ok_pct"`
+	Rescued       int     `json:"rescued"`
+	MedianSeconds float64 `json:"median_seconds"`
+}
+
+// statsBandCell is one model's cell in a task-weight band: done out of total.
+type statsBandCell struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
+// statsBandJSON is one entry of the --json bands array: a single-key map from
+// the band label ("0-1", "2-3", "4-5", "6+") to that band's per-model cells.
+type statsBandJSON map[string]map[string]statsBandCell
+
+// statsJSON is the `strawboss stats --json` payload.
+type statsJSON struct {
+	Models []statsModelJSON `json:"models"`
+	Bands  []statsBandJSON  `json:"bands"`
 }
 
 // scorecard pairs each worker's spawned event with its finished event by
@@ -153,6 +182,7 @@ func runStats(args []string, stdout io.Writer) error {
 	run := fs.String("run", "", "only events from this run (default: all runs)")
 	since := fs.Duration("since", 0, "only workers spawned within this long before now, e.g. 72h (default: no limit)")
 	byRole := fs.Bool("by-role", false, "split each model's row by roles.toml role (\"model · role\")")
+	jsonOut := fs.Bool("json", false, "print a JSON object instead of the text tables")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -176,6 +206,9 @@ func runStats(args []string, stdout io.Writer) error {
 		events = splitByRole(events)
 	}
 	scores := scorecard(events, *run, sinceTime)
+	if *jsonOut {
+		return writeStatsJSON(stdout, scores)
+	}
 	if len(scores) == 0 {
 		fmt.Fprintln(stdout, "no finished workers in range")
 		return nil
@@ -231,4 +264,43 @@ func runStats(args []string, stdout io.Writer) error {
 
 	fmt.Fprintln(stdout, "RESCUED = failures a later attempt on another model completed; a high count on a cheap model means escalation is doing its job, a low OK% in a band means auto-routing sends that weight too low.")
 	return nil
+}
+
+// writeStatsJSON prints the --json payload: the same per-model rows as the
+// text table, in the same order, plus one entry per task-weight band that has
+// data, mapping each model with attempts in the band to its done/total cells.
+func writeStatsJSON(stdout io.Writer, scores []modelScore) error {
+	out := statsJSON{Models: []statsModelJSON{}, Bands: []statsBandJSON{}}
+	for _, m := range scores {
+		pct := 0
+		if m.Attempts > 0 {
+			pct = 100 * m.Done / m.Attempts
+		}
+		out.Models = append(out.Models, statsModelJSON{
+			Model:         m.Model,
+			Tasks:         m.Attempts,
+			Done:          m.Done,
+			Fail:          m.Failed,
+			OkPct:         pct,
+			Rescued:       m.Rescued,
+			MedianSeconds: m.Median.Seconds(),
+		})
+	}
+	for band, label := range []string{"0-1", "2-3", "4-5", "6+"} {
+		cells := map[string]statsBandCell{}
+		for _, m := range scores {
+			if done, total := m.Bands[band][0], m.Bands[band][1]; total > 0 {
+				cells[m.Model] = statsBandCell{Done: done, Total: total}
+			}
+		}
+		if len(cells) > 0 {
+			out.Bands = append(out.Bands, statsBandJSON{label: cells})
+		}
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "%s\n", b)
+	return err
 }

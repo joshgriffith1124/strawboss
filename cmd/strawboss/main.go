@@ -68,7 +68,7 @@ func usage(w *os.File) {
   delegate   spawn a worker (called by the supervisor)
   clean      retention sweep: old logs/sessions, merged worktrees
   costs      per-run worker token/time summary from the JSONL history
-  stats      per-model success rate and routing scorecard from the JSONL history
+  stats      per-model success rate and routing scorecard from the JSONL history (--json for JSON)
   models     each model's tier, availability and busy slots right now (--json for JSON)
   check      run the project's verify command; one line plus a short failing tail
   mcp        stdio MCP server exposing delegate + models (for kandev or any MCP host)

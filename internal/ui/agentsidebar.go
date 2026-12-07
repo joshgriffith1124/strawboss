@@ -47,7 +47,10 @@ func (m Model) viewAgentSidebar(w, h int) string {
 	if inner < 1 {
 		inner = 1
 	}
-	roster := m.agentRosterLines(inner, agentsH-3)
+	// NEEDS YOU (sidebar_needs.go) leads the pane: actionable items first,
+	// then the live roster with whatever rows remain.
+	needs := m.needsYouLines(inner)
+	roster := append(needs, m.agentRosterLines(inner, agentsH-3-len(needs))...)
 	agents := pane(sDim.Render(fmt.Sprintf("AGENTS (%d)", 1+len(m.listedWorkers()))), "",
 		padLines(roster, agentsH-3), w, agentsH, cBord)
 	economy := pane(sDim.Render("TOKEN ECONOMY (session)"), "",

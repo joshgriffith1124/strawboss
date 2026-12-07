@@ -136,6 +136,7 @@ type modelStat struct {
 	Queue         int
 	Note          string
 	ContextWindow int
+	Slots         int
 }
 
 // supTokens is the display view of supervisor usage: committed turn
@@ -396,6 +397,13 @@ type Model struct {
 	// branch review overlay
 	reviewing  bool
 	branches   []BranchInfo
+	// reviewBranches/reviewNewest mirror ReviewBranchesMsg for the
+	// sidebar's NEEDS YOU section; failSeen is when the operator last
+	// looked at failures (Tasks tab/panel or a retry) — failed workers
+	// that ended before it no longer count as needing attention.
+	reviewBranches int
+	reviewNewest   string
+	failSeen       time.Time
 	brIdx      int
 	diffText   string // non-empty while the diff pane is open
 	diffScroll int
@@ -820,6 +828,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.models = append(m.models, modelStat(msg))
 			sort.Slice(m.models, func(i, j int) bool { return m.models[i].Name < m.models[j].Name })
 		}
+		return m, Listen(m.feed)
+
+	case ReviewBranchesMsg:
+		m.reviewBranches, m.reviewNewest = msg.Count, msg.Newest
 		return m, Listen(m.feed)
 
 	case ModelSetMsg:

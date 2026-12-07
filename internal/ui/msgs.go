@@ -197,6 +197,15 @@ type ModelStatMsg struct {
 	// ContextWindow is the model's context length as the endpoint reports
 	// it (sglang max_model_len); 0 = unknown.
 	ContextWindow int
+	// Slots is the model's configured max_concurrent; 0 = uncapped.
+	Slots int
+}
+
+// ReviewBranchesMsg reports the strawboss/* worker branches waiting for
+// review in the project repo: how many, and the newest one's name.
+type ReviewBranchesMsg struct {
+	Count  int
+	Newest string
 }
 
 // ScoreRow is one model's row of the historical scorecard (all runs):

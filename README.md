@@ -62,11 +62,20 @@ workers, and any loop stay up.
 
 ## Features
 
-- Six tabs (`1`–`6` or `tab`): **Agents** — the supervisor chat beside
+- Seven tabs (`1`–`7` or `tab`): **Agents** — the supervisor chat beside
   live worker panes and a right-hand sidebar of agents and the token
   economy (`shift+tab` cycles panes, `ctrl+o` zooms one, `ctrl+t` hides
   the worker tiles); **Tasks**, **Worktrees**, **Models**, **Analytics**,
-  **Logs**
+  **Logs**, **Files**
+- Files tab: a project tree (respects `.gitignore`, git status marks on
+  files and `•` on folders with changes, `/` fuzzy find) beside a
+  syntax-highlighted preview. `i` or `↵` edits the file in place —
+  highlighting, line numbers, `shift`+arrows / `ctrl+a` selection,
+  `ctrl+c`/`x`/`v` copy·cut·paste through the system clipboard, `ctrl+f`
+  find, `ctrl+z`/`ctrl+y` undo/redo. `ctrl+s` saves (refusing once if a
+  worker changed the file on disk meanwhile), `esc`/`ctrl+q` closes
+  (asking first when there are unsaved edits); `e` opens the file in
+  `$EDITOR` instead
 - Live worker panes with streaming transcripts, per-worker tok/s
   sparklines, a context gauge and a deadline countdown in each tile's
   header (amber under five minutes), kill (`x`) / retry (`r`) / retry-all

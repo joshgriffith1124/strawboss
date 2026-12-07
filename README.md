@@ -33,7 +33,7 @@ workers, and any loop stay up.
 
 ```
 ┌────────────────────────── strawboss (Go, one process) ────────────────────┐
-│  Agents (chat + worker panes) · Tasks · Worktrees · Models · Analytics    │
+│  Agents · Tasks · Worktrees · Models · Analytics · Logs · Files           │
 │    ▲                        ▲                          ▲                  │
 │  supervisor driver        worker harnesses           registry watcher     │
 │  (headless `claude -p`,   (opencode serve API ·      (workers.jsonl,      │
@@ -48,8 +48,10 @@ workers, and any loop stay up.
 ## Why it's built this way
 
 - **Subscription auth only.** The supervisor is the plain `claude` CLI with
-  `ANTHROPIC_API_KEY` scrubbed — it meters against your Claude plan, never
-  an API bill.
+  `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` scrubbed — it meters
+  against your Claude plan, never an API bill. A Claude Code worker that
+  still comes up on a key, token or `apiKeyHelper` stops at once and fails
+  with the reason.
 - **Zero-token observability.** The TUI watches passively: it parses the
   supervisor's stdout and tails worker logs. Heartbeats, polling, and
   notifications never inject a token into the supervisor's context (a
@@ -67,6 +69,11 @@ workers, and any loop stay up.
   economy (`shift+tab` cycles panes, `ctrl+o` zooms one, `ctrl+t` hides
   the worker tiles); **Tasks**, **Worktrees**, **Models**, **Analytics**,
   **Logs**, **Files**
+- Agents sidebar: a **NEEDS YOU** section leads — unacknowledged worker
+  failures, `strawboss/*` branches awaiting review, models that are down,
+  a plan window over 90% — then every configured model as a header with a
+  slot meter, busy/slots and live tok/s, its workers hanging beneath it as
+  a tree, so idle capacity is visible at a glance
 - Files tab: a project tree (respects `.gitignore`, git status marks on
   files and `•` on folders with changes, `/` fuzzy find) beside a
   syntax-highlighted preview. `i` or `↵` edits the file in place —
@@ -171,6 +178,10 @@ once (extra tasks wait as "queued", or go to a free same-tier sibling),
 and `timeout` sets that model's per-worker deadline (default 20m).
 Entries sharing a `pool` are interchangeable instances of one model and
 split work evenly across the least-loaded member.
+Every delegate result ends with a `free:` line — idle slots per capped
+local model — and the supervisor is prompted to write the shared contract
+first, then fan file-disjoint parts out in one call spread across models,
+filling those free slots instead of queueing on one.
 `examples/models.toml` has a worked pair; `docs/DELEGATION.md` has the
 routing rules.
 

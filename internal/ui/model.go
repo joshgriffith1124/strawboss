@@ -533,7 +533,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		// Bracketed paste: hand it to whichever text input owns the
 		// keyboard. v2 inputs consume tea.PasteMsg themselves; v1 routed
-		// the same payload through a KeyMsg with Paste set.
+		// the same payload through a KeyMsg with Paste set. The in-pane
+		// editor is a text input too, so it gets the paste first.
+		if m.tab == tabFiles && m.files.editing && m.files.ed != nil {
+			return m, m.files.ed.update(msg)
+		}
 		if m.filtering {
 			var cmd tea.Cmd
 			m.filterInput, cmd = m.filterInput.Update(msg)
@@ -1032,6 +1036,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	// The in-pane Files editor is a tea.Model of its own: every message it
+	// produced (cursor blink, internal timers, writes, completion
+	// responses) must reach it or its commands stall.
+	if m.tab == tabFiles && m.files.editing && m.files.ed != nil {
+		cmd := m.files.editorMsg(msg)
+		if m.files.toast != "" {
+			m.showToast(m.files.toast)
+			m.files.toast = ""
+		}
+		return m, cmd
+	}
+
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	return m, cmd
@@ -1419,8 +1435,16 @@ func (m Model) updateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	// The Files tab owns its own navigation keys; unhandled ones (q, tab,
 	// shift+tab, digits, esc in the tree) fall through to the global switch.
+	// Its size is recorded first so entering edit mode can size the editor
+	// before the next render, and a pending toast (save/conflict/discard
+	// notices) is lifted into the real toast row.
 	if m.tab == tabFiles {
+		m.files.w, m.files.h = m.width, m.height
 		if handled, cmd := m.files.update(msg); handled {
+			if m.files.toast != "" {
+				m.showToast(m.files.toast)
+				m.files.toast = ""
+			}
 			return m, cmd
 		}
 	}

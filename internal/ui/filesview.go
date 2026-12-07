@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/ionut-t/goeditor"
 )
 
 // filesState is the Files tab's state, held in Model as `files filesState`.
@@ -31,6 +33,16 @@ type filesState struct {
 	query           textinput.Model
 	matches         []*fileNode
 	mSel            int
+
+	// Editing in the right pane: editing is true while the editor owns the
+	// keyboard and ed is its model (held by pointer: Model is copied by
+	// value everywhere). w/h are the terminal size, kept current by
+	// updateKeys so entering edit mode can size the editor before the next
+	// render. toast is a message Model lifts into showToast after update.
+	editing bool
+	ed      *editorPane
+	w, h    int
+	toast   string
 }
 
 // filesEditedMsg reports the editor's exit so the Files tab can refresh.
@@ -45,6 +57,10 @@ const filesPageStep = 10
 func (f *filesState) update(msg tea.KeyPressMsg) (handled bool, cmd tea.Cmd) {
 	if f.root == "" {
 		return false, nil // demo replay: let the global keys work
+	}
+
+	if f.editing && f.ed != nil {
+		return f.editKey(msg)
 	}
 
 	if f.filtering {
@@ -148,11 +164,22 @@ func (f *filesState) update(msg tea.KeyPressMsg) (handled bool, cmd tea.Cmd) {
 		case "r":
 			f.refresh()
 			return true, nil
+		case "i":
+			// Edit the selected file in the pane's editor.
+			if n := f.tree.selected(); n != nil && !n.dir {
+				f.openEditor()
+			} else {
+				f.toast = "select a file to edit"
+			}
+			return true, nil
 		case "e", "E":
 			return true, f.editorCmd()
 		}
 	case 1:
 		switch msg.String() {
+		case "enter", "i":
+			f.openEditor()
+			return true, nil
 		case "esc":
 			f.focus = 0
 			return true, nil
@@ -284,6 +311,156 @@ func (f *filesState) previewSelected() {
 	f.err = ""
 }
 
+// editKey handles a key while the in-pane editor owns the keyboard. ctrl+s,
+// ctrl+q and ctrl+c are the tab's own keys (save, close, quit), and ctrl+z /
+// ctrl+y undo and redo because the non-modal editor has no vim `u`; everything
+// else — including tab, digits and q — is text and goes to the editor.
+func (f *filesState) editKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+s":
+		f.saveEditor()
+		return true, nil
+	case "ctrl+q":
+		if f.ed.dirty() && !f.ed.discardArmed {
+			f.ed.discardArmed = true
+			f.toast = "unsaved changes — ctrl+q again to discard, ctrl+s to save"
+			return true, nil
+		}
+		f.closeEditor()
+		return true, nil
+	case "ctrl+c":
+		if f.ed.dirty() {
+			// Never quit with unsaved edits silently: ask like ctrl+q's first
+			// press, but require ctrl+q to actually discard.
+			f.toast = "unsaved changes — ctrl+q again to discard, ctrl+s to save"
+			return true, nil
+		}
+		return false, nil // clean: the global ctrl+c quits as usual
+	case "ctrl+z":
+		f.undoEditor(false)
+		return true, nil
+	case "ctrl+y":
+		f.undoEditor(true)
+		return true, nil
+	}
+	// Any other key ends the discard confirmation: the operator is back to
+	// editing, so a later ctrl+q must ask again.
+	f.ed.discardArmed = false
+	return true, f.ed.update(msg)
+}
+
+// undoEditor applies the core's undo (or redo) history, then rebuilds the
+// model's render caches from the changed buffer: goeditor exposes no Model
+// wrapper for this, but SetSize re-runs handleContentChange and the visible
+// slice.
+func (f *filesState) undoEditor(redo bool) {
+	core := f.ed.ed.GetEditor()
+	var err error
+	if redo {
+		_, err = core.Redo()
+	} else {
+		_, err = core.Undo()
+	}
+	f.ed.ed.SetSize(f.ed.w, f.ed.h)
+	if err != nil {
+		f.toast = err.Error()
+	}
+	f.ed.discardArmed = false
+}
+
+// saveEditor saves the buffer and reports the outcome as a toast. A conflict
+// leaves the file untouched and arms the next ctrl+s to overwrite it.
+func (f *filesState) saveEditor() {
+	if err := f.ed.save(); err != nil {
+		if errors.Is(err, errFileChanged) {
+			f.toast = "changed on disk — ctrl+s again to overwrite"
+		} else {
+			f.toast = "save " + f.ed.rel + ": " + err.Error()
+		}
+		return
+	}
+	f.toast = "saved " + f.ed.rel
+	f.refresh() // drop the stale preview cache and reload git marks
+}
+
+// closeEditor leaves edit mode, discarding nothing (save is explicit) and
+// refreshing the preview so the pane shows the file again.
+func (f *filesState) closeEditor() {
+	f.editing = false
+	f.ed = nil
+	f.refresh()
+}
+
+// editorMsg routes a non-key message to the editor. goeditor's own save and
+// quit requests (vim :w/:q; not emitted in non-modal mode, but handled so the
+// key map stays one path) go through the same save/close logic.
+func (f *filesState) editorMsg(msg tea.Msg) tea.Cmd {
+	switch msg.(type) {
+	case goeditor.SaveMsg:
+		// The editor's write func already wrote; mirror the save baseline.
+		f.saveEditor()
+		return nil
+	case goeditor.QuitMsg:
+		if f.ed.dirty() && !f.ed.discardArmed {
+			f.ed.discardArmed = true
+			f.toast = "unsaved changes — ctrl+q again to discard, ctrl+s to save"
+			return nil
+		}
+		f.closeEditor()
+		return nil
+	}
+	return f.ed.update(msg)
+}
+
+// openEditor enters edit mode on the previewed file (or, from tree focus, the
+// selected file). Binary and oversize files toast an error and stay in the
+// preview.
+func (f *filesState) openEditor() {
+	rel := f.preview.path
+	if f.focus == 0 {
+		if n := f.tree.selected(); n != nil && !n.dir {
+			rel = n.path
+		}
+	}
+	if rel == "" {
+		f.toast = "select a file to edit"
+		return
+	}
+	w, h := f.editorSize()
+	ed, err := newEditorPane(f.root, rel, w, h)
+	if err != nil {
+		f.focus = 1
+		f.toast = err.Error()
+		return
+	}
+	f.focus = 1
+	f.editing = true
+	f.ed = ed
+	f.err = ""
+}
+
+// editorSize is the inner size of the preview pane: terminal width minus the
+// tree pane, and the content height minus the pane's header and borders.
+func (f *filesState) editorSize() (int, int) {
+	w, h := f.w, f.h
+	if w <= 0 {
+		w = 100
+	}
+	if h <= 0 {
+		h = 30
+	}
+	_, pw := filesPaneWidths(w)
+	innerW := pw - 2
+	if innerW < 1 {
+		innerW = 1
+	}
+	innerH := h - 5 // top tabs row, footer, pane header row, two borders
+	if innerH < 1 {
+		innerH = 1
+	}
+	return innerW, innerH
+}
+
 // editorCmd launches $EDITOR (or $VISUAL, else vi) on the selected file through
 // tea.ExecProcess; the callback refreshes the tab when the editor exits.
 func (f *filesState) editorCmd() tea.Cmd {
@@ -310,17 +487,9 @@ func (f *filesState) editorCmd() tea.Cmd {
 	return tea.ExecProcess(c, func(err error) tea.Msg { return filesEditedMsg{err: err} })
 }
 
-// viewFiles renders the Files tab: the tree pane on the left and the preview
-// pane on the right, each filling the full content height.
-func (m Model) viewFiles(w, h int) string {
-	f := &m.files
-	f.ensureLoaded()
-	if f.root == "" {
-		return pane(sDim.Render("FILES"), "",
-			[]string{" " + sFaint.Render("demo replay — no project directory")}, w, h, cBord)
-	}
-
-	tw := w * 30 / 100
+// filesPaneWidths splits w into the tree pane and preview pane widths.
+func filesPaneWidths(w int) (tw, pw int) {
+	tw = w * 30 / 100
 	if tw < 24 {
 		tw = 24
 	}
@@ -333,13 +502,29 @@ func (m Model) viewFiles(w, h int) string {
 	if tw < 8 {
 		tw = 8
 	}
-	pw := w - tw
+	return tw, w - tw
+}
+
+// viewFiles renders the Files tab: the tree pane on the left and the preview
+// pane on the right, each filling the full content height.
+func (m Model) viewFiles(w, h int) string {
+	f := &m.files
+	f.ensureLoaded()
+	if f.root == "" {
+		return pane(sDim.Render("FILES"), "",
+			[]string{" " + sFaint.Render("demo replay — no project directory")}, w, h, cBord)
+	}
+
+	tw, pw := filesPaneWidths(w)
 
 	treeBorder, previewBorder := cBord, cBord
 	if f.focus == 0 {
 		treeBorder = cFocus
 	} else {
 		previewBorder = cFocus
+	}
+	if f.editing {
+		previewBorder = cFocus // the editor always owns the border
 	}
 
 	base := filepath.Base(filepath.Clean(f.root))
@@ -374,7 +559,15 @@ func (m Model) viewFiles(w, h int) string {
 	previewHead := ""
 	previewRight := ""
 	previewLines := previewNotice("select a file to preview", pw-2, h-3)
-	if f.preview.path != "" {
+	switch {
+	case f.editing && f.ed != nil:
+		dot := sFaint.Render("●")
+		if f.ed.dirty() {
+			dot = sAmber.Render("●")
+		}
+		previewHead = sText.Render(truncPlain(f.ed.rel, pw-14)) + " " + dot + sDim.Render(" editing")
+		previewLines = strings.Split(f.ed.view(pw-2, h-3), "\n")
+	case f.preview.path != "":
 		previewHead = sText.Render(truncPlain(f.preview.path, pw-6))
 		previewRight = sFaint.Render(f.preview.info)
 		previewLines = renderPreview(f.preview, f.scroll, f.hscroll, pw-2, h-3)

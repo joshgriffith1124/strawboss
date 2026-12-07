@@ -395,8 +395,8 @@ type Model struct {
 	sessIdx  int
 
 	// branch review overlay
-	reviewing  bool
-	branches   []BranchInfo
+	reviewing bool
+	branches  []BranchInfo
 	// reviewBranches/reviewNewest mirror ReviewBranchesMsg for the
 	// sidebar's NEEDS YOU section; failSeen is when the operator last
 	// looked at failures (Tasks tab/panel or a retry) — failed workers
@@ -404,10 +404,10 @@ type Model struct {
 	reviewBranches int
 	reviewNewest   string
 	failSeen       time.Time
-	brIdx      int
-	diffText   string // non-empty while the diff pane is open
-	diffScroll int
-	brConfirm  string // "m:<name>" or "x:<name>" after a first press; a second press confirms
+	brIdx          int
+	diffText       string // non-empty while the diff pane is open
+	diffScroll     int
+	brConfirm      string // "m:<name>" or "x:<name>" after a first press; a second press confirms
 
 	// undoConfirm holds the worker id awaiting a second "u" press; any
 	// other key press disarms it.
@@ -953,6 +953,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case RetryWorkerMsg:
+		m.failSeen = time.Now() // retrying acks the failure being retried
 		if m.OnRetryWorker != nil {
 			m.OnRetryWorker(msg.ID)
 		} else {
@@ -1126,6 +1127,8 @@ func (m *Model) switchTab(t int) {
 	}
 	m.tab = t
 	switch t {
+	case tabDashboard:
+		m.failSeen = time.Now() // the operator is looking at failures: they no longer demand attention
 	case tabWorktrees:
 		m.branches = nil
 		if m.OnListBranches != nil {
@@ -1556,14 +1559,23 @@ func (m Model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "t":
 		if m.tab == tabChat && m.focus != focusSup {
 			m.bottomTab = (m.bottomTab + 1) % numBottomTabs
+			if m.bottomTab == bottomTasks {
+				m.failSeen = time.Now()
+			}
 		}
 	case "right", "l":
 		if m.tab == tabChat && m.focus == focusBottom {
 			m.bottomTab = (m.bottomTab + 1) % numBottomTabs
+			if m.bottomTab == bottomTasks {
+				m.failSeen = time.Now()
+			}
 		}
 	case "left", "h":
 		if m.tab == tabChat && m.focus == focusBottom {
 			m.bottomTab = (m.bottomTab + numBottomTabs - 1) % numBottomTabs
+			if m.bottomTab == bottomTasks {
+				m.failSeen = time.Now()
+			}
 		}
 	case "s":
 		if m.OnListSessions != nil {

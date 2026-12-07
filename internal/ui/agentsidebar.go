@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -132,30 +131,93 @@ func (m Model) viewTokenEconomy(w int) []string {
 	)
 }
 
-// listedWorkers are the workers the Agents roster lists: running, queued
-// and failed. Done workers leave the page — they need no live row, and the
-// Tasks tab keeps them for retry and undo; the roster reports their count
-// in the model group header instead.
+// listedWorkers are the workers the Agents roster lists: running and
+// queued. Failed workers get no roster row — the NEEDS YOU section
+// (sidebar_needs.go) summarizes them — and done workers leave the page:
+// they need no live row, and the Tasks tab keeps them for retry and undo.
+// The roster reports their count in the model group header instead.
 func (m Model) listedWorkers() []workerRow {
 	var out []workerRow
 	for _, wk := range m.sortedWorkers() {
 		switch wk.Status {
-		case "running", "queued", "failed":
+		case "running", "queued":
 			out = append(out, wk)
 		}
 	}
 	return out
 }
 
+// modelHeaderLayout draws one model group's capacity line: "● <name>"
+// flush left, and flush right a slot meter (one cell per configured slot,
+// filled for busy) plus busy/slots and, when it fits, the model's live
+// tok/s. The line degrades to fit: the rate drops first, then the meter
+// cells (busy/slots stays), and the done-count glyph survives only while
+// there is room for it. Exactly inner cells wide whenever inner >= 1.
+func modelHeaderLayout(inner int, name string, slots, busy, running, done int, tokS float64) string {
+	base := sDim.Render("● " + name)
+	left := base
+	if done > 0 {
+		left += " " + sOK.Render(fmt.Sprintf("%d%s", done, glyphDone))
+	}
+
+	var right, rightNoRate string
+	if slots > 0 {
+		filled := busy
+		if filled > slots {
+			filled = slots
+		}
+		meter := sRun.Render(strings.Repeat("▮", filled)) + sFaint.Render(strings.Repeat("▯", slots-filled))
+		right = meter + " " + fmt.Sprintf("%d/%d", busy, slots)
+		rightNoRate = right
+		if tokS > 0 {
+			right += " " + sDim.Render(fmt.Sprintf("%.0ft/s", tokS))
+		}
+	} else {
+		// Uncapped model: the compact running count, as the roster has
+		// always shown it ("2●").
+		right = sRun.Render(fmt.Sprintf("%d%s", running, glyphRun))
+		rightNoRate = right
+		if tokS > 0 {
+			right += " " + sDim.Render(fmt.Sprintf("%.0ft/s", tokS))
+		}
+	}
+
+	// A candidate fits when lr can keep the whole left label beside the
+	// right label with at least one gap cell.
+	fits := func(l, r string) bool {
+		return lipgloss.Width(l)+lipgloss.Width(r)+1 <= inner
+	}
+	count := fmt.Sprintf("%d/%d", busy, slots)
+	switch {
+	case fits(left, right):
+		return lr(inner, left, right)
+	case fits(left, rightNoRate):
+		return lr(inner, left, rightNoRate) // rate dropped first
+	case slots > 0:
+		// Meter cells dropped next, busy/slots kept; the done-count glyph
+		// yields only if that still doesn't fit.
+		if fits(left, count) {
+			return lr(inner, left, count)
+		}
+		return lr(inner, base, count)
+	default:
+		// Uncapped model: last resort drops the done-count glyph.
+		return lr(inner, base, rightNoRate)
+	}
+}
+
 // agentRosterLines builds the Agents box content: the supervisor group,
-// then one group per model that still has a listed worker (running,
-// queued or failed — done workers are omitted, their count kept in the
-// header). When the budget can't hold everyone, running workers and the
-// newest failed keep their rows and the rest collapse to a faint
+// then a group header for every configured model in its panel order (so
+// idle capacity stays visible), plus any model a listed worker reports
+// that the config doesn't name. A model's header is its capacity line;
+// its rows are the running/queued workers, two lines each. Failed workers
+// have no rows (NEEDS YOU summarizes them); done workers only show in the
+// header's done count. When the budget can't hold every worker pair, the
+// roster keeps the first ones and collapses the rest to a faint
 // "… N more" marker.
 func (m Model) agentRosterLines(inner, budget int) []string {
 	lines := []string{
-		sDim.Render("● Supervisor"),
+		lr(inner, sDim.Render("● Supervisor"), ""),
 	}
 	state := sDim.Render("idle")
 	if m.streaming != "" || m.supStatus != "" {
@@ -171,8 +233,9 @@ func (m Model) agentRosterLines(inner, budget int) []string {
 
 	listed := m.listedWorkers()
 
-	// Model groups: configured models in their panel order, then any
-	// model a listed worker reports that list hasn't seen yet.
+	// Model groups: configured models in their panel order — every one
+	// gets a header, even with no listed worker — then any model a
+	// listed worker reports that the config hasn't named.
 	seen := make(map[string]bool, len(m.models)+1)
 	names := make([]string, 0, len(m.models)+1)
 	for _, ms := range m.models {
@@ -207,40 +270,20 @@ func (m Model) agentRosterLines(inner, budget int) []string {
 		}
 	}
 
-	// A group is drawn only while it still has a listed worker (running,
-	// queued or failed — running workers are always listed).
-	active := make([]string, 0, len(names))
-	for _, n := range names {
-		if len(byModel[n]) > 0 {
-			active = append(active, n)
-		}
-	}
-
-	// Budget: the fixed lines are the supervisor section plus one group
-	// header per model; every other row is a worker pair.
-	fixed := 3 + len(active)
+	// Budget: the fixed lines are the supervisor section plus one header
+	// per model group; every other row is a worker pair.
+	fixed := 3 + len(names)
 	room := budget - fixed
 	if room < 0 {
 		room = 0
 	}
 	keep := make(map[string]bool, len(listed))
 	if len(listed)*2 > room {
-		var live, fin []workerRow
-		for _, wk := range listed {
-			if wk.Status == "running" || wk.Status == "queued" {
-				live = append(live, wk)
-			} else {
-				fin = append(fin, wk) // failed only; done is not listed
-			}
-		}
-		sort.SliceStable(fin, func(i, j int) bool {
-			return !fin[i].Ended.IsZero() && fin[i].Ended.After(fin[j].Ended)
-		})
 		slots := room - 1 // reserve the "… N more" marker
 		if slots < 0 {
 			slots = 0
 		}
-		for _, wk := range append(live, fin...) {
+		for _, wk := range listed {
 			if len(keep) >= slots/2 {
 				break
 			}
@@ -254,21 +297,21 @@ func (m Model) agentRosterLines(inner, budget int) []string {
 
 	sel := m.selectedWorker()
 	dropped := 0
-	for _, n := range active {
+	for _, n := range names {
 		wks := byModel[n]
-		running := 0
+		running, busy, slots, tokS := 0, len(wks), 0, 0.0
+		for _, ms := range m.models {
+			if ms.Name == n {
+				slots, tokS = ms.Slots, ms.TokSec
+				break
+			}
+		}
 		for _, wk := range wks {
 			if wk.Status == "running" {
 				running++
 			}
 		}
-		// Compact counts so the header fits the 30-column sidebar:
-		// "● qwen-dsh  2● 1✓".
-		head := sDim.Render("● "+n+"  ") + sRun.Render(fmt.Sprintf("%d%s", running, glyphRun))
-		if done := doneByModel[n]; done > 0 {
-			head += " " + sOK.Render(fmt.Sprintf("%d%s", done, glyphDone))
-		}
-		lines = append(lines, head)
+		lines = append(lines, modelHeaderLayout(inner, n, slots, busy, running, doneByModel[n], tokS))
 		for _, wk := range wks {
 			if !keep[wk.ID] {
 				dropped++
@@ -293,7 +336,7 @@ func (m Model) agentRosterLines(inner, budget int) []string {
 		}
 	}
 	if dropped > 0 {
-		lines = append(lines, sFaint.Render(fmt.Sprintf("… %d more", dropped)))
+		lines = append(lines, lr(inner, sFaint.Render(fmt.Sprintf("… %d more", dropped)), ""))
 	}
 	return lines
 }

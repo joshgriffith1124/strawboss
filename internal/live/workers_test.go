@@ -87,6 +87,7 @@ func TestPollWorkersUsesSlotRates(t *testing.T) {
 
 	models := []config.ModelConfig{{
 		Name: "m1", Endpoint: srv.URL, Model: "p/x", Harness: "opencode", Metrics: srv.URL,
+		MaxConcurrent: 2,
 	}}
 	o := New(&supervisor.Driver{}, models, t.TempDir())
 	o.RunID = "r1"
@@ -122,6 +123,9 @@ func TestPollWorkersUsesSlotRates(t *testing.T) {
 	}
 	if stat.Active != 2 {
 		t.Errorf("active = %d, want 2", stat.Active)
+	}
+	if stat.Slots != 2 {
+		t.Errorf("slots = %d, want the configured max_concurrent 2", stat.Slots)
 	}
 	for _, wid := range []string{"w1", "w2"} {
 		u, ok := usage[wid]

@@ -611,6 +611,7 @@ func (o *Orchestrator) pollWorkers(ctx context.Context) {
 				Active:        activePerModel[mc.Name],
 				Note:          note,
 				ContextWindow: ctxWin,
+				Slots:         mc.MaxConcurrent,
 			})
 		}
 	}

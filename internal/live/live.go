@@ -243,6 +243,7 @@ func (o *Orchestrator) Run(ctx context.Context) {
 	go o.ensureServers(ctx)
 	go o.watchModels(ctx)
 	go o.pollRepo(ctx)
+	go o.pollReviewBranches(ctx)
 	o.subscribeNewEndpoints(ctx)
 }
 

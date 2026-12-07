@@ -650,82 +650,195 @@ func TestDelegateTop(t *testing.T) {
 	}
 }
 
-// TestDelegateTopEscalation: once router.Next has no local rung left, a
-// failed task gets exactly one final attempt on the top entry; a task
-// already on top does not escalate, and --escalate=false never reaches it.
+// TestDelegateTopEscalation: a failed task climbs the local ladder once, and
+// when that retry ALSO fails it gets exactly one final attempt on the top
+// entry. A task already on top does not escalate, --escalate=false never
+// reaches it, and a models.toml without top = true stops at the local ladder.
 func TestDelegateTopEscalation(t *testing.T) {
-	local := func(u string) string {
-		return "[models.cheap]\nendpoint = \"" + u + "\"\nmodel = \"p/cheap\"\ntier = 1\n"
-	}
-	models := func(u string) string {
-		return local(u) + "[models.frontier]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\ntop = true\ntier = 2\n"
+	local := func(name, u string, tier int) string {
+		return fmt.Sprintf("[models.%s]\nendpoint = %q\nmodel = %q\ntier = %d\n", name, u, "p/"+name, tier)
 	}
 	type workerWant struct{ model, status string }
 	tests := []struct {
-		name         string
-		localMode    string
-		args         []string
-		claudeFail   bool
-		wantErr      bool
-		wantOut      []string
-		wantNoOut    []string
-		wantStderr   []string
-		noStderr     []string
-		wantWorkers  []workerWant
-		wantTopCalls int
+		name            string
+		tier1Mode       string
+		tier2Mode       string
+		withTop         bool
+		topFail         bool
+		args            []string
+		wantErr         bool
+		wantOut         []string
+		wantNoOut       []string
+		wantOutCount    map[string]int
+		wantStderr      []string
+		noStderr        []string
+		wantStderrCount map[string]int
+		wantWorkers     []workerWant
+		wantTopCalls    int
 	}{
 		{
-			name:      "fails on the highest local tier and escalates to top once",
-			localMode: "failed",
-			args:      []string{"--model", "cheap"},
+			name:      "tier1 fails, tier2 fails, top runs once and succeeds",
+			tier1Mode: "failed",
+			tier2Mode: "failed",
+			withTop:   true,
+			args:      []string{"--model", "tier1"},
+			wantOut: []string{
+				"w3 done ",
+				"[escalated to top: frontier]",
+				"[escalated from tier2, which failed:",
+				"[escalated from tier1, which failed:",
+			},
+			wantOutCount: map[string]int{
+				"[escalated to top: frontier]":         1,
+				"[escalated from tier2, which failed:": 1,
+				"[escalated from tier1, which failed:": 1,
+			},
+			wantStderr: []string{
+				"strawboss: escalating failed task to tier2",
+				"strawboss: escalating failed task to top: frontier",
+			},
+			wantStderrCount: map[string]int{"escalating failed task to": 2},
+			wantWorkers:     []workerWant{{"tier1", "failed"}, {"tier2", "failed"}, {"frontier", "done"}},
+			wantTopCalls:    1,
+		},
+		{
+			name:      "tier1 fails, tier2 succeeds, top never runs",
+			tier1Mode: "failed",
+			tier2Mode: "done",
+			withTop:   true,
+			args:      []string{"--model", "tier1"},
+			wantOut: []string{
+				"w2 done ",
+				"[escalated from tier1, which failed:",
+			},
+			wantNoOut:    []string{"[escalated to top", "w3 "},
+			wantStderr:   []string{"strawboss: escalating failed task to tier2"},
+			noStderr:     []string{"top"},
+			wantWorkers:  []workerWant{{"tier1", "failed"}, {"tier2", "done"}},
+			wantTopCalls: 0,
+		},
+		{
+			name:      "task on the highest local tier fails and escalates to top once",
+			tier1Mode: "done",
+			tier2Mode: "failed",
+			withTop:   true,
+			args:      []string{"--model", "tier2"},
 			wantOut: []string{
 				"w2 done ",
 				"[escalated to top: frontier]",
-				"[escalated from cheap, which failed:",
+				"[escalated from tier2, which failed:",
 			},
+			wantNoOut:    []string{"[escalated from tier1", "w3 "},
 			wantStderr:   []string{"strawboss: escalating failed task to top: frontier"},
-			wantWorkers:  []workerWant{{"cheap", "failed"}, {"frontier", "done"}},
+			wantWorkers:  []workerWant{{"tier2", "failed"}, {"frontier", "done"}},
 			wantTopCalls: 1,
 		},
 		{
+			name:      "top itself fails, no further attempts",
+			tier1Mode: "failed",
+			tier2Mode: "failed",
+			withTop:   true,
+			topFail:   true,
+			args:      []string{"--model", "tier1"},
+			wantErr:   true,
+			wantOut: []string{
+				"w3 failed ",
+				"top attempt failed",
+				"[escalated to top: frontier]",
+				"[escalated from tier2, which failed:",
+				"[escalated from tier1, which failed:",
+			},
+			wantOutCount: map[string]int{
+				"[escalated to top: frontier]":         1,
+				"[escalated from tier2, which failed:": 1,
+				"[escalated from tier1, which failed:": 1,
+			},
+			wantNoOut:       []string{"w4 "},
+			wantStderr:      []string{"strawboss: escalating failed task to top: frontier"},
+			wantStderrCount: map[string]int{"escalating failed task to": 2},
+			wantWorkers:     []workerWant{{"tier1", "failed"}, {"tier2", "failed"}, {"frontier", "failed"}},
+			wantTopCalls:    1,
+		},
+		{
 			name:         "a task already on top does not escalate",
-			localMode:    "done",
+			tier1Mode:    "done",
+			tier2Mode:    "done",
+			withTop:      true,
+			topFail:      true,
 			args:         []string{"--model", "top"},
-			claudeFail:   true,
 			wantErr:      true,
 			wantOut:      []string{"w1 failed ", "top attempt failed"},
-			wantNoOut:    []string{"escalated", "w2"},
+			wantNoOut:    []string{"escalated", "w2 "},
 			noStderr:     []string{"escalating failed task"},
 			wantWorkers:  []workerWant{{"frontier", "failed"}},
 			wantTopCalls: 1,
 		},
 		{
 			name:         "--escalate=false never reaches top",
-			localMode:    "failed",
-			args:         []string{"--model", "cheap", "--escalate=false"},
+			tier1Mode:    "failed",
+			tier2Mode:    "failed",
+			withTop:      true,
+			args:         []string{"--model", "tier1", "--escalate=false"},
 			wantErr:      true,
 			wantOut:      []string{"w1 failed "},
-			wantNoOut:    []string{"escalated", "w2"},
+			wantNoOut:    []string{"escalated", "w2 "},
 			noStderr:     []string{"escalating failed task"},
-			wantWorkers:  []workerWant{{"cheap", "failed"}},
+			wantWorkers:  []workerWant{{"tier1", "failed"}},
+			wantTopCalls: 0,
+		},
+		{
+			name:      "no top entry stops after tier2 as before",
+			tier1Mode: "failed",
+			tier2Mode: "failed",
+			withTop:   false,
+			args:      []string{"--model", "tier1"},
+			wantErr:   true,
+			wantOut: []string{
+				"w2 failed ",
+				"[escalated from tier1, which failed:",
+			},
+			wantNoOut:    []string{"[escalated to top", "w3 "},
+			noStderr:     []string{"top"},
+			wantWorkers:  []workerWant{{"tier1", "failed"}, {"tier2", "failed"}},
 			wantTopCalls: 0,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := &fakeOpencode{mode: tt.localMode}
-			srv := httptest.NewServer(f.handler())
-			t.Cleanup(srv.Close)
+			var toml strings.Builder
+			for _, m := range []struct {
+				name, mode string
+				tier       int
+			}{
+				{"tier1", tt.tier1Mode, 1},
+				{"tier2", tt.tier2Mode, 2},
+			} {
+				if m.mode == "" {
+					continue
+				}
+				f := &fakeOpencode{mode: m.mode}
+				srv := httptest.NewServer(f.handler())
+				t.Cleanup(srv.Close)
+				toml.WriteString(local(m.name, srv.URL, m.tier))
+			}
+			if tt.withTop {
+				toml.WriteString("[models.frontier]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\ntop = true\ntier = 3\n")
+			}
 			stateDir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(stateDir, "models.toml"), []byte(models(srv.URL)), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(stateDir, "models.toml"), []byte(toml.String()), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			marker := filepath.Join(t.TempDir(), "top-called")
-			script := claudeDoneScript(t, marker, "")
-			if tt.claudeFail {
-				script = claudeFailedScript(t, marker)
+			if tt.withTop {
+				script := claudeDoneScript(t, marker, "")
+				if tt.topFail {
+					script = claudeFailedScript(t, marker)
+				}
+				fakeClaudeWorker(t, script)
+			} else {
+				// No fake claude, and no real one either.
+				t.Setenv("PATH", t.TempDir())
 			}
-			fakeClaudeWorker(t, script)
 
 			args := append([]string{"--state-dir", stateDir, "--dir", t.TempDir()}, tt.args...)
 			args = append(args, "--task", "fix the thing")
@@ -746,6 +859,11 @@ func TestDelegateTopEscalation(t *testing.T) {
 					t.Errorf("output unexpectedly contains %q:\n%s", no, got)
 				}
 			}
+			for want, n := range tt.wantOutCount {
+				if got := strings.Count(out.String(), want); got != n {
+					t.Errorf("output names %q %d times, want %d:\n%s", want, got, n, out.String())
+				}
+			}
 			for _, want := range tt.wantStderr {
 				if !strings.Contains(stderr, want) {
 					t.Errorf("stderr missing %q:\n%s", want, stderr)
@@ -754,6 +872,11 @@ func TestDelegateTopEscalation(t *testing.T) {
 			for _, no := range tt.noStderr {
 				if strings.Contains(stderr, no) {
 					t.Errorf("stderr unexpectedly contains %q:\n%s", no, stderr)
+				}
+			}
+			for want, n := range tt.wantStderrCount {
+				if got := strings.Count(stderr, want); got != n {
+					t.Errorf("stderr names %q %d times, want %d:\n%s", want, got, n, stderr)
 				}
 			}
 			_, statErr := os.Stat(marker)
@@ -777,10 +900,10 @@ func TestDelegateTopEscalation(t *testing.T) {
 	}
 }
 
-// TestDelegateWorktreeEscalatesToTop: a failed --worktree attempt is
-// finalized on its own branch, and the top escalation runs in a FRESH
-// worktree from the same base commit — so the retry starts clean and the
-// result names the branch that holds its work.
+// TestDelegateWorktreeEscalatesToTop: each failed --worktree attempt is
+// finalized on its own branch, and every escalation runs in a FRESH worktree
+// from the same base commit — first the next local tier, then top. The three
+// worktrees and branches are distinct, so no retry inherits partial state.
 func TestDelegateWorktreeEscalatesToTop(t *testing.T) {
 	repo := t.TempDir()
 	gitRun := func(args ...string) string {
@@ -839,19 +962,33 @@ done
 	// succeeds.
 	fakeClaudeWorker(t, claudeDoneScript(t, "", "top-output.txt"))
 
+	// Both local tiers must be probe-reachable or routing would reroute the
+	// task or router.Next would skip a rung and jump straight to top; their
+	// actual workers are still the fake dsh above.
+	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"m"}]}`)
+	}))
+	t.Cleanup(probe.Close)
+
 	stateDir := t.TempDir()
-	models := `[models.ds-fail]
-endpoint = "http://fake:1/v1"
+	models := fmt.Sprintf(`[models.ds-fail]
+endpoint = %[1]q
 model = "m"
 harness = "dsh"
 tier = 1
+
+[models.ds-fail2]
+endpoint = %[1]q
+model = "m"
+harness = "dsh"
+tier = 2
 
 [models.frontier]
 harness = "claude"
 model = "claude-opus-5-5"
 top = true
-tier = 2
-`
+tier = 3
+`, probe.URL)
 	if err := os.WriteFile(filepath.Join(stateDir, "models.toml"), []byte(models), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -864,8 +1001,9 @@ tier = 2
 	}
 	got := out.String()
 	for _, want := range []string{
-		"w2 done ",
+		"w3 done ",
 		"[escalated to top: frontier]",
+		"[escalated from ds-fail2, which failed:",
 		"[escalated from ds-fail, which failed:",
 		"work committed on branch strawboss/",
 	} {
@@ -873,31 +1011,46 @@ tier = 2
 			t.Errorf("output missing %q:\n%s", want, got)
 		}
 	}
+	for _, want := range []string{
+		"[escalated to top: frontier]",
+		"[escalated from ds-fail2, which failed:",
+		"[escalated from ds-fail, which failed:",
+	} {
+		if n := strings.Count(got, want); n != 1 {
+			t.Errorf("output names %q %d times, want once:\n%s", want, n, got)
+		}
+	}
 
-	// Two worktrees, one for the failed first attempt and one for the
-	// retry.
+	// Three worktrees: the failed first attempt, the failed local retry,
+	// and the top attempt.
 	entries, err := os.ReadDir(filepath.Join(stateDir, "worktrees"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var firstName, retryName string
+	var firstName, retryName, topName string
 	for _, e := range entries {
 		switch {
+		case strings.HasSuffix(e.Name(), "-t1-r2"):
+			topName = e.Name()
 		case strings.HasSuffix(e.Name(), "-t1-r"):
 			retryName = e.Name()
 		case strings.HasSuffix(e.Name(), "-t1"):
 			firstName = e.Name()
 		}
 	}
-	if firstName == "" || retryName == "" {
-		t.Fatalf("worktrees = %v; want a first attempt and a retry", entries)
+	if firstName == "" || retryName == "" || topName == "" {
+		t.Fatalf("worktrees = %v; want first attempt, local retry and top attempt", entries)
 	}
 	firstBranch := "strawboss/" + firstName
 	retryBranch := "strawboss/" + retryName
+	topBranch := "strawboss/" + topName
+	if firstName == retryName || firstName == topName || retryName == topName {
+		t.Fatalf("worktree names are not distinct: %q, %q, %q", firstName, retryName, topName)
+	}
 
-	// The first attempt's partial work was finalized on its branch, before
-	// the retry; the retry branched from the same base commit and holds its
-	// own work (and none of the first attempt's).
+	// Each attempt's partial work was finalized on its own branch, before
+	// the next one; every retry branched from the same base commit and holds
+	// only its own work.
 	show := func(branch, file string) (string, error) {
 		cmd := exec.Command("git", "show", branch+":"+file)
 		cmd.Dir = repo
@@ -907,19 +1060,162 @@ tier = 2
 	if b, err := show(firstBranch, "partial.txt"); err != nil || b != "partial from first attempt" {
 		t.Errorf("first attempt not finalized on %s: %q, %v", firstBranch, b, err)
 	}
-	if b, err := show(retryBranch, "top-output.txt"); err != nil || b != "top retry" {
-		t.Errorf("retry's work not committed on %s: %q, %v", retryBranch, b, err)
+	if b, err := show(retryBranch, "partial.txt"); err != nil || b != "partial from first attempt" {
+		t.Errorf("local retry not finalized on %s: %q, %v", retryBranch, b, err)
 	}
-	if _, err := show(retryBranch, "partial.txt"); err == nil {
-		t.Errorf("retry worktree on %s inherited the first attempt's partial state", retryBranch)
+	if b, err := show(topBranch, "top-output.txt"); err != nil || b != "top retry" {
+		t.Errorf("top attempt's work not committed on %s: %q, %v", topBranch, b, err)
 	}
-	for _, branch := range []string{firstBranch, retryBranch} {
-		if subject := gitRun("log", "-1", "--format=%s", branch); !strings.HasPrefix(subject, "strawboss ") {
-			t.Errorf("branch %s commit = %q, want a strawboss finalize commit", branch, subject)
+	if _, err := show(retryBranch, "top-output.txt"); err == nil {
+		t.Errorf("retry worktree on %s inherited the top attempt's state", retryBranch)
+	}
+	if _, err := show(topBranch, "partial.txt"); err == nil {
+		t.Errorf("top worktree on %s inherited the local attempts' partial state", topBranch)
+	}
+	for _, branch := range []string{firstBranch, retryBranch, topBranch} {
+		if subject := gitRun("log", "-1", "--format=%s", branch); !strings.HasPrefix(subject, "strawboss ") ||
+			!strings.Contains(subject, "write the thing") {
+			t.Errorf("branch %s commit = %q, want a strawboss finalize commit for the task", branch, subject)
 		}
 	}
-	if !strings.Contains(got, "work committed on branch "+retryBranch) {
-		t.Errorf("result does not name the retry branch %s:\n%s", retryBranch, got)
+	if !strings.Contains(got, "work committed on branch "+topBranch) {
+		t.Errorf("result does not name the top branch %s:\n%s", topBranch, got)
+	}
+
+	events, _ := (&registry.Registry{Path: filepath.Join(stateDir, "workers.jsonl")}).Load()
+	workers := registry.Reduce(events)
+	if len(workers) != 3 {
+		t.Fatalf("workers = %+v, want first attempt + local retry + top", workers)
+	}
+	for i, want := range []struct{ model, status string }{
+		{"ds-fail", "failed"}, {"ds-fail2", "failed"}, {"frontier", "done"},
+	} {
+		if workers[i].Model != want.model || workers[i].Status != want.status {
+			t.Errorf("worker %d = %+v, want model %q status %q", i, workers[i], want.model, want.status)
+		}
+	}
+}
+
+// TestWorktreeEscalationRetryRunsVerify: a --worktree task fails on the
+// first model and escalates; the retry finishes as a worker but leaves the
+// project failing its check in the retry's own worktree. The escalation's
+// decorate hook must run gate.Decorate before finalizing, so the terse
+// result carries the retry's own verify verdict — the same marker a
+// first-attempt verify failure produces.
+func TestWorktreeEscalationRetryRunsVerify(t *testing.T) {
+	repo := t.TempDir()
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	gitRun("init", "-q", "-b", "main")
+	gitRun("config", "user.name", "t")
+	gitRun("config", "user.email", "t@t")
+	if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", "-A")
+	gitRun("commit", "-q", "-m", "base")
+
+	// The dsh worker branches on a call counter: the first attempt writes
+	// partial.txt and reports a failed stop; the retry writes poison.txt —
+	// which the check refuses — and finishes cleanly.
+	dshFixture, err := filepath.Abs(filepath.Join("..", "..", "internal", "harness", "dshacp", "testdata", "session.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sid = "ses_wt_verify_retry"
+	countFile := filepath.Join(t.TempDir(), "attempts")
+	t.Setenv("STRAWBOSS_TEST_ATTEMPTS", countFile)
+	binDir := t.TempDir()
+	script := fmt.Sprintf(`#!/bin/sh
+mkdir -p "$STRAWBOSS_DSH_SESSIONS/proj/%[1]s"
+cp %[2]q "$STRAWBOSS_DSH_SESSIONS/proj/%[1]s/session.jsonl"
+n=$(cat "$STRAWBOSS_TEST_ATTEMPTS" 2>/dev/null || echo 0)
+n=$((n+1))
+echo "$n" > "$STRAWBOSS_TEST_ATTEMPTS"
+if [ "$n" -eq 1 ]; then
+  echo "partial from first attempt" > partial.txt
+  stop=max_tokens
+  text="first attempt failed"
+else
+  echo "poison" > poison.txt
+  stop=end_turn
+  text="retry worker finished"
+fi
+while read line; do
+  case "$line" in
+    *'"initialize"'*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}';;
+    *'"session/new"'*) echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"%[1]s"}}';;
+    *'"session/prompt"'*)
+      echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%[1]s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$text"'"}}}}'
+      echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"'"$stop"'"}}';;
+  esac
+done
+`, sid, dshFixture)
+	dshBin := filepath.Join(binDir, "dsh-acp-demo")
+	if err := os.WriteFile(dshBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(binDir, "cordis.yml")
+	if err := os.WriteFile(cfg, []byte("[]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STRAWBOSS_DSH_BIN", dshBin)
+	t.Setenv("STRAWBOSS_DSH_CONFIG", cfg)
+
+	// Both local tiers probe-reachable so router.Next lands on the second
+	// one; no top entry, so the failed retry is the final word.
+	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"m"}]}`)
+	}))
+	t.Cleanup(probe.Close)
+
+	stateDir := t.TempDir()
+	models := fmt.Sprintf(`[models.ds-fail]
+endpoint = %[1]q
+model = "m"
+harness = "dsh"
+tier = 1
+
+[models.ds-fail2]
+endpoint = %[1]q
+model = "m"
+harness = "dsh"
+tier = 2
+`, probe.URL)
+	if err := os.WriteFile(filepath.Join(stateDir, "models.toml"), []byte(models), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out strings.Builder
+	err = runDelegate([]string{"--state-dir", stateDir, "--dir", repo,
+		"--worktree", "--model", "ds-fail",
+		"--verify", "test ! -f poison.txt",
+		"--task", "write partial.txt and poison.txt so the check passes"}, &out)
+	if err == nil {
+		t.Fatalf("want error for the retry's failed check, out = %s", out.String())
+	}
+	if !strings.Contains(err.Error(), "1 of 1 workers failed") {
+		t.Errorf("err = %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		"w2 failed ",
+		"[escalated from ds-fail, which failed:",
+		"[verify FAILED: `test ! -f poison.txt`",
+		"work committed on branch strawboss/",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "w1 done") {
+		t.Errorf("output reports the first attempt as the result:\n%s", got)
 	}
 
 	events, _ := (&registry.Registry{Path: filepath.Join(stateDir, "workers.jsonl")}).Load()
@@ -927,11 +1223,12 @@ tier = 2
 	if len(workers) != 2 {
 		t.Fatalf("workers = %+v, want first attempt + retry", workers)
 	}
-	if workers[0].Model != "ds-fail" || workers[0].Status != "failed" {
-		t.Errorf("first worker = %+v", workers[0])
-	}
-	if workers[1].Model != "frontier" || workers[1].Status != "done" {
-		t.Errorf("retry worker = %+v", workers[1])
+	for i, want := range []struct{ model, status string }{
+		{"ds-fail", "failed"}, {"ds-fail2", "failed"},
+	} {
+		if workers[i].Model != want.model || workers[i].Status != want.status {
+			t.Errorf("worker %d = %+v, want model %q status %q", i, workers[i], want.model, want.status)
+		}
 	}
 }
 

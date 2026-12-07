@@ -244,7 +244,6 @@ func runDelegate(args []string, stdout io.Writer) error {
 	// base commit is captured once: an escalated retry later branches from
 	// the same commit as its first attempt, never from whatever HEAD has
 	// become in the meantime.
-	type wtInfo struct{ path, branch string }
 	var wts []wtInfo
 	wtRoot, wtStamp, wtBase := "", "", ""
 	if *useWorktree {
@@ -423,12 +422,12 @@ func runDelegate(args []string, stdout io.Writer) error {
 				// model re-dispatches ONCE to the next config in models.toml
 				// (the next tier up when tiers are set), inside this call — the
 				// supervisor still reads a single terse result instead of
-				// hand-retrying. Availability is probed fresh: minutes have
-				// passed since dispatch, and escalating into a dead model burns
-				// a guaranteed second failure. When every local rung is spent
-				// or down, a failed task gets ONE last attempt on the entry
-				// marked top = true. A task already on top has nowhere further
-				// to go.
+				// hand-retrying. When that retry ALSO fails and no local rung
+				// is left, one last attempt goes to the entry marked top = true.
+				// Availability is probed fresh: minutes have passed since
+				// dispatch, and escalating into a dead model burns a guaranteed
+				// failure. At most three attempts ever run: requested, next
+				// local tier, top — and never more than one on top.
 				if *escalate && ctx.Err() == nil && !succeeded(outcomes[i]) {
 					up := func(m config.ModelConfig) bool { ok, _ := live.Available(ctx, m); return ok }
 					next, ok := router.Next(models, mc.Name, up)
@@ -444,77 +443,23 @@ func runDelegate(args []string, stdout io.Writer) error {
 						} else {
 							warn("escalating failed task to " + next.Name)
 						}
-						verifyFail := gate.LastFailure()
-						retryWT := wtInfo{}
-						retryFinalized := false
-						canRetry := true
-						if wts != nil {
-							// Worktree runs retry in a FRESH worktree from the
-							// same base commit as the first attempt: the first
-							// attempt's partial state stays isolated on its own
-							// finalized branch, and the retry starts clean. The
-							// failed attempt was finalized by decorate above,
-							// before this point.
-							path, branch, werr := createWorktreeAt(*dir, wtRoot,
-								fmt.Sprintf("%s-t%d-r", wtStamp, i+1), wtBase)
-							if werr != nil {
-								warn(werr.Error())
-								canRetry = false
-								if outcomes[i].Err == nil {
-									outcomes[i].Res.Summary += "\n[escalation to " + next.Name + " skipped: " + werr.Error() + "]"
-								} else {
-									outcomes[i].Err = fmt.Errorf("%v; escalation to %s skipped: %w", outcomes[i].Err, next.Name, werr)
-								}
-							} else {
-								retryWT = wtInfo{path: path, branch: branch}
-								workerDir = path
-								if _, err := worktree.CopyIncludes(*dir, path); err != nil {
-									warn(err.Error())
-								}
-								gate = verify.NewGate(ctx, workerDir, gateSpec)
-								wt := retryWT
-								finalize = func(res *harness.Result) {
-									finalizeWorktree(res, *dir, wt.path, wt.branch, task)
-									retryFinalized = true
-								}
-								decorate = func(res *harness.Result) {
-									gate.Decorate(res)
-									if finalize != nil {
-										finalize(res)
-									}
-								}
-							}
+						es := escalationState{
+							dir: *dir, wtRoot: wtRoot, wtStamp: wtStamp, wtBase: wtBase,
+							taskIdx: i, task: task, checkSpec: gateSpec, stateDir: *stateDir,
+							reg: taskReg, timeout: *timeout, warn: warn, policy: policy,
+							gate: gate, decorate: decorate, workerDir: workerDir, model: mc.Name,
 						}
-						if canRetry {
-							retryPrompt := prompt
-							if verifyFail != "" {
-								if wts != nil {
-									// The retry starts clean from the same base,
-									// so the first attempt's edits are not in
-									// its tree; tell it what failed instead.
-									retryPrompt += "\n\nA previous attempt at this task failed its check (`" +
-										check.Command + "`) in a separate worktree; your worktree starts clean from the same base commit. The failing output was:\n" +
-										verifyFail
-								} else {
-									retryPrompt += "\n\nA previous attempt at this task left the project failing its check (`" +
-										check.Command + "`). Its changes are still in the working tree — fix them or redo the task so the check passes:\n" +
-										verifyFail
-								}
-							}
-							// The retry's clock is also created now: the first
-							// attempt's deadline is already spent, so the retry
-							// model's timeout is measured from here. Extendable
-							// like the first attempt's.
-							retryCtx, cancelRetry := deadline.WithTimeout(ctx, timeoutFor(*timeout, next))
-							outcomes[i] = runEscalated(policy(retryCtx), outcomes[i], next, mc.Name, toTop,
-								retryPrompt, task, workerDir, *stateDir, taskReg, warn, decorate)
-							cancelRetry()
-							if retryWT.path != "" && !retryFinalized {
-								// The retry never produced a result: its fresh
-								// worktree has nothing of value either.
-								if rmErr := worktree.Remove(*dir, retryWT.path, retryWT.branch); rmErr != nil {
-									warn(rmErr.Error())
-								}
+						out, ran := es.escalateAttempt(ctx, outcomes[i], next, toTop, "r", prompt)
+						outcomes[i] = out
+						// The local ladder is spent: one last attempt on top,
+						// unless the retry could not even start or was already
+						// on top (toTop).
+						if ran && !toTop && ctx.Err() == nil && !succeeded(outcomes[i]) {
+							if top, found := config.TopModel(models); found &&
+								top.Name != mc.Name && top.Name != next.Name && up(top) {
+								warn("escalating failed task to top: " + top.Name)
+								out, _ = es.escalateAttempt(ctx, outcomes[i], top, true, "r2", prompt)
+								outcomes[i] = out
 							}
 						}
 					}
@@ -822,51 +767,169 @@ func routeTasks(models []config.ModelConfig, tasks []string, pins []modelPin, mo
 	return routes, nil
 }
 
+// wtInfo is one worktree attempt: its checkout path and strawboss branch.
+type wtInfo struct{ path, branch string }
+
+// escalationState carries the per-task context an escalated attempt needs:
+// where the task runs, its worktree coordinates, the verify gate, and the
+// decorate hook that finalizes an attempt's work. It also tracks the model
+// that owns the current outcome and the note chain built so far (newest
+// first), so every step that ran is named exactly once in the terse result.
+type escalationState struct {
+	dir, wtRoot, wtStamp, wtBase string
+	taskIdx                      int
+	task                         string
+	checkSpec                    verify.Spec
+	stateDir                     string
+	reg                          *registry.Registry
+	timeout                      time.Duration
+	warn                         func(string)
+	policy                       func(context.Context) context.Context
+	gate                         *verify.Gate
+	decorate                     func(*harness.Result)
+	workerDir                    string
+	model                        string
+	chain                        []string
+}
+
+// escalateAttempt re-dispatches the failed outcome prev once on next. With
+// --worktree it runs in a FRESH worktree named <stamp>-t<N>-<suffix>,
+// branched from the same base commit as the first attempt, and finalized
+// like the others; an attempt that never produced a result has its worktree
+// removed. The bool reports whether the attempt was dispatched (a worktree
+// that could not be created is not).
+func (e *escalationState) escalateAttempt(ctx context.Context, prev runner.Outcome,
+	next config.ModelConfig, toTop bool, suffix, prompt string) (runner.Outcome, bool) {
+	verifyFail := e.gate.LastFailure()
+	retryPrompt := prompt
+	if verifyFail != "" {
+		if e.wtRoot != "" {
+			// The retry starts clean from the same base, so the first
+			// attempt's edits are not in its tree; tell it what failed.
+			retryPrompt += "\n\nA previous attempt at this task failed its check (`" +
+				e.checkSpec.Command + "`) in a separate worktree; your worktree starts clean from the same base commit. The failing output was:\n" +
+				verifyFail
+		} else {
+			retryPrompt += "\n\nA previous attempt at this task left the project failing its check (`" +
+				e.checkSpec.Command + "`). Its changes are still in the working tree — fix them or redo the task so the check passes:\n" +
+				verifyFail
+		}
+	}
+	workerDir := e.workerDir
+	retryWT := wtInfo{}
+	retryFinalized := false
+	if e.wtRoot != "" {
+		// Worktree runs retry in a fresh worktree from the same base commit:
+		// the previous attempt's partial state stays isolated on its own
+		// finalized branch, and this attempt starts clean.
+		name := fmt.Sprintf("%s-t%d-%s", e.wtStamp, e.taskIdx+1, suffix)
+		path, branch, werr := createWorktreeAt(e.dir, e.wtRoot, name, e.wtBase)
+		if werr != nil {
+			e.warn(werr.Error())
+			target := next.Name
+			if toTop {
+				target = "top: " + next.Name
+			}
+			if prev.Err == nil {
+				prev.Res.Summary += "\n[escalation to " + target + " skipped: " + werr.Error() + "]"
+			} else {
+				prev.Err = fmt.Errorf("%v; escalation to %s skipped: %w", prev.Err, target, werr)
+			}
+			return prev, false
+		}
+		retryWT = wtInfo{path: path, branch: branch}
+		workerDir = path
+		if _, err := worktree.CopyIncludes(e.dir, path); err != nil {
+			e.warn(err.Error())
+		}
+		e.gate = verify.NewGate(ctx, workerDir, e.checkSpec)
+		wt := retryWT
+		gate := e.gate
+		e.decorate = func(res *harness.Result) {
+			// Verify first, then commit: the retry's result must carry its
+			// own check verdict, exactly like a first attempt's.
+			gate.Decorate(res)
+			finalizeWorktree(res, e.dir, wt.path, wt.branch, e.task)
+			retryFinalized = true
+		}
+	}
+	// The retry's clock is created now: the previous attempt's deadline is
+	// already spent, so this model's timeout is measured from here.
+	retryCtx, cancelRetry := deadline.WithTimeout(ctx, timeoutFor(e.timeout, next))
+	out, chain, produced := runEscalated(e.policy(retryCtx), prev, next, e.model, toTop, e.chain,
+		retryPrompt, e.task, workerDir, e.stateDir, e.reg, e.warn, e.decorate)
+	cancelRetry()
+	e.workerDir = workerDir
+	e.chain = chain
+	if produced {
+		e.model = next.Name
+	}
+	if retryWT.path != "" && !retryFinalized {
+		// The retry never produced a result: its fresh worktree has nothing
+		// of value either.
+		if rmErr := worktree.Remove(e.dir, retryWT.path, retryWT.branch); rmErr != nil {
+			e.warn(rmErr.Error())
+		}
+	}
+	return out, true
+}
+
 // runEscalated re-dispatches a failed task once on the next model config.
 // The final terse result must tell the whole story in one place: what the
-// cheap model did, and how the escalation went. A second attempt that
-// never ran keeps the first, richer outcome rather than replacing it.
-// toTop marks the final escalation to the one top = true entry, so the
-// terse result names that explicitly.
+// cheap model did, and how the escalation went. chain holds the notes from
+// earlier escalation steps (newest first), each naming a step exactly once.
+// toTop marks the final escalation to the one top = true entry. The returns
+// are the outcome, the updated chain, and whether the retry produced its own
+// result; a retry that never ran keeps the previous, richer outcome.
 func runEscalated(ctx context.Context, first runner.Outcome, next config.ModelConfig, firstModel string,
-	toTop bool, prompt, task, workerDir, stateDir string, reg *registry.Registry,
-	warn func(string), decorate func(*harness.Result)) runner.Outcome {
+	toTop bool, chain []string, prompt, task, workerDir, stateDir string, reg *registry.Registry,
+	warn func(string), decorate func(*harness.Result)) (runner.Outcome, []string, bool) {
 	firstDesc := ""
 	if first.Err != nil {
 		firstDesc = "error: " + first.Err.Error()
 	} else {
-		firstDesc = firstLineN(first.Res.Summary, 120)
+		// first's summary may already carry the chain from earlier steps:
+		// its own failure is what this note must describe.
+		own := first.Res.Summary
+		if len(chain) > 0 {
+			own = strings.TrimPrefix(own, strings.Join(chain, "\n")+"\n")
+		}
+		firstDesc = firstLineN(own, 120)
+	}
+	note := "[escalated from " + firstModel + ", which failed: " + firstDesc + "]"
+	var nextChain []string
+	if toTop {
+		nextChain = append([]string{"[escalated to top: " + next.Name + "]", note}, chain...)
+	} else {
+		nextChain = append([]string{note}, chain...)
 	}
 
 	h, err := runner.NewHarness(next, workerDir, stateDir)
 	if err == nil {
 		oc := runner.Run(ctx, h, reg, next, prompt, task, workerDir, warn, decorate)
 		if oc.Err == nil {
-			note := "[escalated from " + firstModel + ", which failed: " + firstDesc + "]"
-			if toTop {
-				note = "[escalated to top: " + next.Name + "]\n" + note
-			}
-			oc.Res.Summary = note + "\n" + oc.Res.Summary
-			// The first attempt's files are still in the tree: the stray
+			oc.Res.Summary = strings.Join(nextChain, "\n") + "\n" + oc.Res.Summary
+			// The previous attempts' files are still in the tree: the stray
 			// check and the blame attribution must see them too.
 			oc.Added = unionAdded(first.Added, oc.Added)
 			oc.Changed = unionAdded(first.Changed, oc.Changed)
-			return oc
+			return oc, nextChain, true
 		}
 		err = oc.Err
 	}
-	// Escalation never produced a result: report the first attempt, noting
+	// Escalation never produced a result: report the previous attempt, noting
 	// the dead end so the supervisor doesn't re-dispatch to that model.
 	target := next.Name
 	if toTop {
 		target = "top: " + next.Name
 	}
+	errLine := "[escalation to " + target + " errored: " + err.Error() + "]"
 	if first.Err != nil {
 		first.Err = fmt.Errorf("%s failed (%s); escalation to %s errored: %v", firstModel, firstDesc, target, err)
-		return first
+		return first, chain, false
 	}
-	first.Res.Summary += "\n[escalation to " + target + " errored: " + err.Error() + "]"
-	return first
+	first.Res.Summary += "\n" + errLine
+	return first, append(chain, errLine), false
 }
 
 // worktreeBase returns repoDir's current HEAD commit. Every attempt for a

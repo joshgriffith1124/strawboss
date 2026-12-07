@@ -282,6 +282,11 @@ type Model struct {
 	// chat). It runs OUTSIDE the Update loop (returned as a tea.Cmd) and
 	// reports back via ImagePastedMsg; nil in demo mode.
 	OnPasteImage func() (Image, error)
+	// OnPasteText reads the system clipboard as plain text for ctrl+v in the
+	// Files-tab editor. It runs OUTSIDE the Update loop (returned as a
+	// tea.Cmd); nil, an error or empty text falls back to the editor's
+	// internal register.
+	OnPasteText func() (string, error)
 	// OnKillWorker/OnRetryWorker connect the dashboard's worker actions to
 	// the live orchestrator; nil in demo mode.
 	OnKillWorker  func(id string)
@@ -1440,6 +1445,7 @@ func (m Model) updateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// notices) is lifted into the real toast row.
 	if m.tab == tabFiles {
 		m.files.w, m.files.h = m.width, m.height
+		m.files.onPasteText = m.OnPasteText
 		if handled, cmd := m.files.update(msg); handled {
 			if m.files.toast != "" {
 				m.showToast(m.files.toast)

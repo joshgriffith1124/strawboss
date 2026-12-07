@@ -290,6 +290,14 @@ func buildLive(stateDir, modelsPath string, fresh bool, rolesMode string) (ui.Mo
 		}
 		return ui.Image{MediaType: f.MediaType, Data: f.Data, Width: f.Width, Height: f.Height}, nil
 	}
+	// Text paste: the Files-tab editor reads the system clipboard off the
+	// Update loop through this hook; a missing tool or empty clipboard
+	// falls back to the editor's own register.
+	m.OnPasteText = func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return clipboard.ReadText(ctx)
+	}
 	m.OnKillWorker = o.OnKillWorker
 	m.OnRetryWorker = o.OnRetryWorker
 	m.OnExtendWorker = o.OnExtendWorker

@@ -200,8 +200,10 @@ func (m Model) viewFooter(w int) string {
 		hints = [][2]string{{"⇥/1-7", "tabs"}, {"shift+tab", "prev"}, {"q", "quit"}}
 	case m.tab == tabDashboard:
 		hints = [][2]string{{"↑↓", "select"}, {"/", "filter"}, {"s", "sessions"}, {"b", "branches"}, {"n", "new"}, {"x", "kill"}, {"+", "extend"}, {"r", "retry"}, {"R", "retry-failed"}, {"u", "undo"}, {"⇥/1-7", "tabs"}, {"q", "quit"}}
+	case m.tab == tabFiles && m.files.editing && m.files.ed != nil && m.files.ed.findActive:
+		hints = [][2]string{{"↵", "next"}, {"⇧↵", "prev"}, {"esc", "close"}}
 	case m.tab == tabFiles && m.files.editing:
-		hints = [][2]string{{"ctrl+s", "save"}, {"ctrl+q", "close"}, {"ctrl+c", "quit"}}
+		hints = [][2]string{{"ctrl+s", "save"}, {"ctrl+q", "close"}, {"ctrl+f", "find"}, {"ctrl+c/x/v", "copy·cut·paste"}, {"ctrl+z", "undo"}}
 	case m.tab == tabFiles:
 		hints = [][2]string{{"↑↓", "move"}, {"↵", "open"}, {"i", "edit"}, {"←→", "fold"}, {"/", "find"}, {"e", "editor"}, {"r", "refresh"}, {"⇥/1-7", "tabs"}, {"q", "quit"}}
 	default:

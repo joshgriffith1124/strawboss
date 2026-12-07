@@ -39,10 +39,13 @@ type filesState struct {
 	// value everywhere). w/h are the terminal size, kept current by
 	// updateKeys so entering edit mode can size the editor before the next
 	// render. toast is a message Model lifts into showToast after update.
-	editing bool
-	ed      *editorPane
-	w, h    int
-	toast   string
+	// onPasteText is Model.OnPasteText, copied in before each key so ctrl+v
+	// can read the system clipboard off the Update loop.
+	editing     bool
+	ed          *editorPane
+	w, h        int
+	toast       string
+	onPasteText func() (string, error)
 }
 
 // filesEditedMsg reports the editor's exit so the Files tab can refresh.
@@ -312,41 +315,191 @@ func (f *filesState) previewSelected() {
 }
 
 // editKey handles a key while the in-pane editor owns the keyboard. ctrl+s,
-// ctrl+q and ctrl+c are the tab's own keys (save, close, quit), and ctrl+z /
-// ctrl+y undo and redo because the non-modal editor has no vim `u`; everything
-// else — including tab, digits and q — is text and goes to the editor.
+// ctrl+q, ctrl+f, ctrl+c/x/v and ctrl+z/y are the tab's own keys (save,
+// close, find, copy/cut/paste, undo/redo); everything else — including tab,
+// digits and q — is text and goes to the editor. Shift+arrows, shift+home/end
+// and ctrl+a extend a GUI-style selection; any plain move or typed text ends
+// it, and typing/backspace/delete replaces or deletes it.
 func (f *filesState) editKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
+	if f.ed.findActive {
+		return f.findKey(msg)
+	}
 	switch msg.String() {
 	case "ctrl+s":
 		f.saveEditor()
 		return true, nil
 	case "ctrl+q":
-		if f.ed.dirty() && !f.ed.discardArmed {
-			f.ed.discardArmed = true
-			f.toast = "unsaved changes — ctrl+q again to discard, ctrl+s to save"
-			return true, nil
-		}
-		f.closeEditor()
+		f.closeEditorRequested()
 		return true, nil
 	case "ctrl+c":
-		if f.ed.dirty() {
-			// Never quit with unsaved edits silently: ask like ctrl+q's first
-			// press, but require ctrl+q to actually discard.
-			f.toast = "unsaved changes — ctrl+q again to discard, ctrl+s to save"
-			return true, nil
-		}
-		return false, nil // clean: the global ctrl+c quits as usual
+		return true, f.copyEditor()
+	case "ctrl+x":
+		return true, f.cutEditor()
+	case "ctrl+v":
+		return true, f.pasteEditor()
+	case "ctrl+f":
+		return true, f.ed.openFind()
+	case "ctrl+a":
+		f.ed.selectAll()
+		f.ed.discardArmed = false
+		return true, nil
 	case "ctrl+z":
+		f.ed.clearSelection()
 		f.undoEditor(false)
 		return true, nil
 	case "ctrl+y":
+		f.ed.clearSelection()
 		f.undoEditor(true)
 		return true, nil
+	case "esc":
+		f.ed.clearSelection()
+		return true, nil
+	case "shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end":
+		f.ed.extendSelection(msg.String())
+		f.ed.discardArmed = false
+		return true, nil
+	case "home":
+		f.ed.clearSelection()
+		f.ed.moveLineStart()
+		return true, nil
+	case "end":
+		f.ed.clearSelection()
+		f.ed.moveLineEnd()
+		return true, nil
 	}
+
+	// A plain cursor move collapses the selection and then moves from its
+	// active end, as a GUI editor does.
+	switch msg.String() {
+	case "left", "right", "up", "down", "pgup", "pgdown":
+		f.ed.clearSelection()
+	}
+
+	if f.ed.selActive {
+		switch msg.String() {
+		case "backspace", "delete":
+			f.ed.deleteSelection()
+			f.ed.discardArmed = false
+			return true, nil
+		}
+		if keyTypesText(msg) {
+			f.ed.deleteSelection()
+		}
+	}
+
 	// Any other key ends the discard confirmation: the operator is back to
 	// editing, so a later ctrl+q must ask again.
 	f.ed.discardArmed = false
 	return true, f.ed.update(msg)
+}
+
+// findKey handles keys while the ctrl+f prompt owns the keyboard. Typing
+// searches incrementally; enter/ctrl+g/F3 and shift+enter/shift+F3 step
+// through matches; esc closes and leaves the cursor on the match.
+func (f *filesState) findKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		f.ed.closeFind()
+		return true, nil
+	case "enter", "ctrl+g", "f3":
+		if f.ed.findStep(1) {
+			f.toast = "wrapped"
+		}
+		return true, nil
+	case "shift+enter", "shift+f3":
+		if f.ed.findStep(-1) {
+			f.toast = "wrapped"
+		}
+		return true, nil
+	case "ctrl+c":
+		return true, f.copyEditor()
+	case "ctrl+x":
+		return true, f.cutEditor()
+	case "ctrl+s":
+		f.saveEditor()
+		return true, nil
+	case "ctrl+q":
+		f.closeEditorRequested()
+		return true, nil
+	}
+	var cmd tea.Cmd
+	f.ed.findInput, cmd = f.ed.findInput.Update(msg)
+	f.ed.updateFindQuery()
+	f.ed.discardArmed = false
+	return true, cmd
+}
+
+// keyTypesText reports whether msg inserts text (including newline/tab/space)
+// rather than moving or acting on the editor.
+func keyTypesText(msg tea.KeyPressMsg) bool {
+	if msg.Text != "" {
+		return true
+	}
+	switch msg.Code {
+	case tea.KeyEnter, tea.KeyTab, tea.KeySpace:
+		return true
+	}
+	return false
+}
+
+// closeEditorRequested applies ctrl+q's two-press discard rule.
+func (f *filesState) closeEditorRequested() {
+	if f.ed.dirty() && !f.ed.discardArmed {
+		f.ed.discardArmed = true
+		f.toast = "unsaved changes — ctrl+q again to discard, ctrl+s to save"
+		return
+	}
+	f.closeEditor()
+}
+
+// copyEditor copies the selection, or the cursor line with its newline when
+// nothing is selected, to the internal register and the system clipboard.
+func (f *filesState) copyEditor() tea.Cmd {
+	var text string
+	if f.ed.selActive {
+		text, _ = f.ed.selectionText()
+	} else {
+		text = f.ed.currentLineText()
+	}
+	f.ed.register = text
+	return tea.SetClipboard(text)
+}
+
+// cutEditor copies like ctrl+c, then deletes the selection or the cursor
+// line.
+func (f *filesState) cutEditor() tea.Cmd {
+	var text string
+	if f.ed.selActive {
+		text, _ = f.ed.selectionText()
+		f.ed.deleteSelection()
+	} else {
+		text = f.ed.currentLineText()
+		f.ed.cutCurrentLine()
+	}
+	f.ed.register = text
+	return tea.SetClipboard(text)
+}
+
+// pasteEditor pastes the system clipboard when the hook is wired, reading it
+// off the Update loop; otherwise it pastes the internal register directly.
+func (f *filesState) pasteEditor() tea.Cmd {
+	if f.onPasteText == nil {
+		f.pasteRegisterEditor()
+		return nil
+	}
+	hook := f.onPasteText
+	return func() tea.Msg {
+		text, err := hook()
+		return editorPasteMsg{Text: text, Err: err}
+	}
+}
+
+// pasteRegisterEditor inserts the internal register, reporting an error as a
+// toast.
+func (f *filesState) pasteRegisterEditor() {
+	if err := f.ed.pasteRegister(); err != nil {
+		f.toast = err.Error()
+	}
 }
 
 // undoEditor applies the core's undo (or redo) history, then rebuilds the
@@ -361,7 +514,7 @@ func (f *filesState) undoEditor(redo bool) {
 	} else {
 		_, err = core.Undo()
 	}
-	f.ed.ed.SetSize(f.ed.w, f.ed.h)
+	f.ed.refresh()
 	if err != nil {
 		f.toast = err.Error()
 	}
@@ -395,7 +548,18 @@ func (f *filesState) closeEditor() {
 // quit requests (vim :w/:q; not emitted in non-modal mode, but handled so the
 // key map stays one path) go through the same save/close logic.
 func (f *filesState) editorMsg(msg tea.Msg) tea.Cmd {
-	switch msg.(type) {
+	switch msg := msg.(type) {
+	case editorPasteMsg:
+		if msg.Err != nil || msg.Text == "" {
+			// No terminal clipboard (or an empty one): the editor's own
+			// register still works, as after a ctrl+c/ctrl+x.
+			f.pasteRegisterEditor()
+			return nil
+		}
+		if err := f.ed.insertText(msg.Text); err != nil {
+			f.toast = err.Error()
+		}
+		return nil
 	case goeditor.SaveMsg:
 		// The editor's write func already wrote; mirror the save baseline.
 		f.saveEditor()

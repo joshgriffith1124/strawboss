@@ -371,6 +371,13 @@ func (o *Orchestrator) pollWorkers(ctx context.Context) {
 	// once. With hot reload this is now the brief window before the
 	// watcher picks up an edit, or a model removed while its worker runs.
 	unknownModels := map[string]bool{}
+	// One HTTP client for metrics /slots reads, reused every poll: a slow
+	// or dead metrics endpoint is bounded by the 2s timeout and simply
+	// leaves that model on usage-delta rates.
+	slotClient := &http.Client{Timeout: 2 * time.Second}
+	// Models whose metrics endpoint answered unusably at least once; the
+	// fallback is logged once per model, then stays quiet.
+	metricsUnavailable := map[string]bool{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -415,6 +422,37 @@ func (o *Orchestrator) pollWorkers(ctx context.Context) {
 		for _, name := range strangers {
 			o.emit(ctx, ui.RawLogMsg{Source: "app", Line: "worker model " + name +
 				" is not in the loaded models.toml — no live stats for its workers until it is"})
+		}
+
+		// Group open opencode workers by model, then ask each metrics
+		// endpoint for its live /slots decode rate — at most once per
+		// model per poll. A model without a metrics URL, or whose endpoint
+		// is dead/not Basalt-shaped, keeps the usage-delta rates below.
+		openByModel := map[string][]snapshot{}
+		for _, s := range open {
+			openByModel[s.model] = append(openByModel[s.model], s)
+		}
+		serverRate := map[string]float64{}
+		serverRateOK := map[string]bool{}
+		for name, workers := range openByModel {
+			if len(workers) == 0 {
+				continue
+			}
+			mc, known := o.modelConfig(name)
+			if !known || mc.Metrics == "" {
+				continue
+			}
+			tokS, _, ok := fetchSlotRates(ctx, slotClient, mc.Metrics)
+			if !ok {
+				if !metricsUnavailable[name] {
+					metricsUnavailable[name] = true
+					o.emit(ctx, ui.RawLogMsg{Source: "wrk", Line: "live server rates unavailable for model " +
+						name + " — using usage-token deltas"})
+				}
+				continue
+			}
+			serverRate[name] = tokS
+			serverRateOK[name] = true
 		}
 
 		// The status endpoint is project-scoped: query each endpoint once
@@ -465,8 +503,21 @@ func (o *Orchestrator) pollWorkers(ctx context.Context) {
 			if msgs, err := c.Messages(ctx, s.session); err == nil {
 				footprint = opencodeCtx(msgs)
 			}
-			o.emit(ctx, ui.WorkerUsageMsg{ID: s.worker, Input: in, CacheRead: info.Tokens.Cache.Read, Output: out, Ctx: footprint})
-			ratePerModel[s.model] += rates.observe(s.worker, out, now)
+			delta := rates.observe(s.worker, out, now)
+			if serverRateOK[s.model] {
+				// The server's live counter is authoritative for this
+				// model: split its sum evenly across the open workers.
+				// The usage baseline above still advanced every poll, so
+				// a later fallback measures only new output.
+				n := len(openByModel[s.model])
+				o.emit(ctx, ui.WorkerUsageMsg{
+					ID: s.worker, Input: in, CacheRead: info.Tokens.Cache.Read, Output: out, Ctx: footprint,
+					LiveTokS: serverRate[s.model] / float64(n), LiveTokSSet: true,
+				})
+			} else {
+				o.emit(ctx, ui.WorkerUsageMsg{ID: s.worker, Input: in, CacheRead: info.Tokens.Cache.Read, Output: out, Ctx: footprint})
+				ratePerModel[s.model] += delta
+			}
 
 			busy := busyByEndpoint[c.Base]
 			if st, ok := busy[s.session]; ok && st.Type != "idle" {
@@ -484,6 +535,12 @@ func (o *Orchestrator) pollWorkers(ctx context.Context) {
 						Summary: "(recovered — delegate process gone)"})
 				}
 			}
+		}
+
+		// A model with live server counters replaced the usage-delta sum
+		// with the server's own rate for this poll.
+		for name, tokS := range serverRate {
+			ratePerModel[name] = tokS
 		}
 
 		// dsh workers have no server to poll: usage flows from their

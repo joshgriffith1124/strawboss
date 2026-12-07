@@ -68,6 +68,11 @@
 endpoint = "http://127.0.0.1:4477"
 model = "local/qwen3.8-27b"
 harness = "opencode"          # optional here — opencode is the default
+# metrics = "http://127.0.0.1:8080"
+#                             # optional: the inference server's base URL
+#                             # when it exposes Basalt-style /slots (live
+#                             # slot counters); shows real live tok/s
+#                             # instead of usage-delta estimates.
 # variant = "non-thinking"    # opencode model variant, if the provider
 #                             # defines one (reasoning models can burn the
 #                             # whole output budget thinking)

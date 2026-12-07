@@ -195,10 +195,15 @@ func modelHeaderLayout(inner int, name string, slots, busy, running, done int, t
 	case fits(left, rightNoRate):
 		return lr(inner, left, rightNoRate) // rate dropped first
 	case slots > 0:
-		// Meter cells dropped next, busy/slots kept; the done-count glyph
-		// yields only if that still doesn't fit.
-		if fits(left, count) {
-			return lr(inner, left, count)
+		// The meter says what busy/slots says, so the number yields before
+		// the bar; then the done-count glyph; the number alone is the last
+		// resort for a meter that cannot fit at all.
+		filled := min(busy, slots)
+		meter := sRun.Render(strings.Repeat("▮", filled)) + sFaint.Render(strings.Repeat("▯", slots-filled))
+		for _, c := range [][2]string{{left, meter}, {base, meter}, {left, count}} {
+			if fits(c[0], c[1]) {
+				return lr(inner, c[0], c[1])
+			}
 		}
 		return lr(inner, base, count)
 	default:

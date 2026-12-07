@@ -133,15 +133,43 @@ func TestAgentRosterModelHeaders(t *testing.T) {
 			lacks: []string{"t/s"},
 		},
 		{
-			name:   "meter cells dropped after the rate",
+			name:   "busy/slots number yields before the meter",
 			inner:  10,
 			budget: 100,
 			models: []modelStat{{Name: "m1", Slots: 2, TokSec: 312}},
 			workers: []workerRow{
 				{ID: "w1", Model: "m1", Task: "one", Status: "running"},
 			},
-			want:  []string{"1/2"},
-			lacks: []string{"t/s", "▮", "▯"},
+			want:  []string{"● m1", "▮▯"},
+			lacks: []string{"t/s", "1/2"},
+		},
+		{
+			// The live case: a long model name plus its meter and count
+			// overflow the rail ("● deepseek-flash ▮▮▮▯ 3/4" is 25 cells,
+			// more once a done count joins the name) — the bar must
+			// survive, the number goes.
+			name:   "long name keeps the bar",
+			inner:  24,
+			budget: 100,
+			models: []modelStat{{Name: "deepseek-flash", Slots: 4}},
+			workers: []workerRow{
+				{ID: "w1", Model: "deepseek-flash", Task: "one", Status: "running"},
+				{ID: "w2", Model: "deepseek-flash", Task: "two", Status: "running"},
+				{ID: "w3", Model: "deepseek-flash", Task: "three", Status: "running"},
+			},
+			want:  []string{"● deepseek-flash", "▮▮▮▯"},
+			lacks: []string{"3/4"},
+		},
+		{
+			name:   "number is the last resort when no meter fits",
+			inner:  7,
+			budget: 100,
+			models: []modelStat{{Name: "m1", Slots: 4}},
+			workers: []workerRow{
+				{ID: "w1", Model: "m1", Task: "one", Status: "running"},
+			},
+			want:  []string{"1/4"},
+			lacks: []string{"▮", "▯"},
 		},
 		{
 			name:   "overflow collapses to a more marker",

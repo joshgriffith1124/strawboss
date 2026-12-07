@@ -608,6 +608,98 @@ func TestDelegateQueuedTimeout(t *testing.T) {
 	}
 }
 
+// TestDelegateFreeLine: the terse result closes with one line of free
+// worker capacity — unmetered capped models in models.toml order with live
+// free counts from the slot files, nothing when no model qualifies, metered
+// models never named, and the line printed even when the call fails.
+func TestDelegateFreeLine(t *testing.T) {
+	tests := []struct {
+		name    string
+		mode    string // fake worker outcome
+		toml    func(serverURL string) string
+		hold    string // model whose slots the test holds for the whole run
+		holds   int    // how many of its slots the test holds
+		want    string // expected closing line; "" = no line at all
+		wantErr bool
+	}{
+		{
+			name: "capped unmetered models in config order with live free counts",
+			mode: "done",
+			toml: func(u string) string {
+				return "[models.alpha]\nendpoint = \"" + u + "\"\nmodel = \"p/a\"\nmax_concurrent = 2\n" +
+					"[models.beta]\nendpoint = \"" + u + "\"\nmodel = \"p/b\"\nmax_concurrent = 3\n"
+			},
+			hold:  "alpha",
+			holds: 1,
+			want:  "free: alpha 1/2 · beta 3/3",
+		},
+		{
+			name: "no line when no model has a cap",
+			mode: "done",
+			toml: func(u string) string {
+				return "[models.alpha]\nendpoint = \"" + u + "\"\nmodel = \"p/a\"\n"
+			},
+			want: "",
+		},
+		{
+			name: "metered models never appear",
+			mode: "done",
+			toml: func(u string) string {
+				return "[models.alpha]\nendpoint = \"" + u + "\"\nmodel = \"p/a\"\nmax_concurrent = 2\n" +
+					"[models.opus]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\nmax_concurrent = 1\n"
+			},
+			want: "free: alpha 2/2",
+		},
+		{
+			name: "the line prints even when the call fails",
+			mode: "failed",
+			toml: func(u string) string {
+				return "[models.alpha]\nendpoint = \"" + u + "\"\nmodel = \"p/a\"\nmax_concurrent = 2\n"
+			},
+			want:    "free: alpha 2/2",
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeOpencode{mode: tt.mode}
+			srv := httptest.NewServer(f.handler())
+			t.Cleanup(srv.Close)
+			stateDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(stateDir, "models.toml"), []byte(tt.toml(srv.URL)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tt.hold != "" {
+				release, ok, err := slots.TryAcquire(filepath.Join(stateDir, "slots"), tt.hold, tt.holds)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ok {
+					t.Fatal("test could not hold its slots")
+				}
+				t.Cleanup(release)
+			}
+
+			var out strings.Builder
+			err := runDelegate([]string{"--state-dir", stateDir, "--dir", t.TempDir(),
+				"--model", "alpha", "--task", "build the thing"}, &out)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr = %v, out = %s", err, tt.wantErr, out.String())
+			}
+			got := out.String()
+			if tt.want == "" {
+				if strings.Contains(got, "free:") {
+					t.Errorf("unexpected free line:\n%s", got)
+				}
+				return
+			}
+			if !strings.HasSuffix(got, tt.want+"\n") {
+				t.Errorf("output does not end with %q:\n%s", tt.want, got)
+			}
+		})
+	}
+}
+
 // gitRepoDir makes a --dir that is a git repo with one tracked file, so
 // the repo map has something to say.
 func gitRepoDir(t *testing.T) string {

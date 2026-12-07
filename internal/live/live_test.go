@@ -316,7 +316,12 @@ func TestBuildSystemPrompt(t *testing.T) {
 		// Delegation costs the supervisor tokens and time; one-command jobs
 		// and short edits are its own, and its own commands are named.
 		"Delegation is not free", "Never delegate \"run X and report",
-		"git commit", "/usr/local/bin/strawboss models", "/usr/local/bin/strawboss check"} {
+		"git commit", "/usr/local/bin/strawboss models", "/usr/local/bin/strawboss check",
+		// Faster delegation: decompose behind a shared contract, spread work
+		// across models by idle capacity, batch chores, and diagnose via a
+		// /tmp findings file instead of the truncated result.
+		"contract", "file-disjoint", "free:", "Batch small independent chores",
+		"/tmp"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt missing %q", want)
 		}

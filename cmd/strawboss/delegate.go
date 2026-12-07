@@ -499,6 +499,12 @@ func runDelegate(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "%s%s\n", verify.Note(check, r), suffix)
 	}
+	// Free capacity closes the terse result — after every worker result and
+	// the verify line, before any error return: the supervisor reads the
+	// whole output whether the call succeeded or not.
+	if line := freeCapacity(models, *stateDir); line != "" {
+		fmt.Fprintf(stdout, "%s\n", line)
+	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d workers failed", failed, len(tasks))
 	}
@@ -506,6 +512,27 @@ func runDelegate(args []string, stdout io.Writer) error {
 		return batchErr
 	}
 	return nil
+}
+
+// freeCapacity is the one-line free-worker-capacity report that closes the
+// terse result: per unmetered model with a cap, "<name> <free>/<max>" in
+// models.toml order, free counted from the slot files alone (no endpoint
+// probes). The supervisor reads it to see idle slots it could fill. "" when
+// no model qualifies — the caller skips the line entirely.
+func freeCapacity(models []config.ModelConfig, stateDir string) string {
+	var parts []string
+	slotDir := filepath.Join(stateDir, "slots")
+	for _, mc := range models {
+		if mc.Metered() || mc.MaxConcurrent <= 0 {
+			continue
+		}
+		free := mc.MaxConcurrent - slots.Busy(slotDir, mc.Name, mc.MaxConcurrent)
+		parts = append(parts, fmt.Sprintf("%s %d/%d", mc.Name, free, mc.MaxConcurrent))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "free: " + strings.Join(parts, " · ")
 }
 
 // verifySpec resolves the check for a call: --verify wins ("off" disables),

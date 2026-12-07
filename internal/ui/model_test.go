@@ -913,6 +913,45 @@ func TestWorkerUsageLumpRate(t *testing.T) {
 	}
 }
 
+// TestWorkerRateServerOverride: a WorkerUsageMsg carrying the inference
+// server's live rate replaces the usage-delta estimate for that worker; an
+// absent rate leaves the delta behaviour exactly as before.
+func TestWorkerRateServerOverride(t *testing.T) {
+	seed := func(t *testing.T) Model {
+		m := demoState(t) // w2 has no usage yet
+		m = apply(t, m, WorkerUsageMsg{ID: "w2", Input: 100, Output: 100})
+		r := m.workerRates["w2"]
+		r.at = time.Now().Add(-2 * time.Second)
+		m.workerRates["w2"] = r
+		return m
+	}
+
+	t.Run("server rate wins", func(t *testing.T) {
+		m := seed(t)
+		m = apply(t, m, WorkerUsageMsg{ID: "w2", Input: 100, Output: 200, LiveTokS: 321, LiveTokSSet: true})
+		if got := m.liveRate("w2"); math.Abs(got-321) > 0.01 {
+			t.Errorf("liveRate = %v, want server rate 321", got)
+		}
+		hist := m.workerRates["w2"].hist
+		if len(hist) == 0 || math.Abs(hist[len(hist)-1]-321) > 0.01 {
+			t.Errorf("hist = %v, want its last sample to be the server rate", hist)
+		}
+	})
+
+	t.Run("no server rate keeps the delta estimate", func(t *testing.T) {
+		m := seed(t)
+		m = apply(t, m, WorkerUsageMsg{ID: "w2", Input: 100, Output: 200})
+		got := m.liveRate("w2")
+		if math.Abs(got-50) > 1 {
+			t.Errorf("liveRate = %v, want ~50 from the usage delta", got)
+		}
+		hist := m.workerRates["w2"].hist
+		if len(hist) == 0 || math.Abs(hist[len(hist)-1]-got) > 0.01 {
+			t.Errorf("hist = %v, want its last sample to be the delta rate %v", hist, got)
+		}
+	})
+}
+
 // TestWorkerRateWindow: the rate anchor and staleness window. Idle polls
 // must not move the anchor (a 60s step of 2500 tokens read as 1250 tok/s
 // when each 2s poll reset the divisor), a sub-minRateWindow burst is

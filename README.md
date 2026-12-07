@@ -263,7 +263,10 @@ endpoint. Without one, every delegation fails at spawn.
 3. Your `models.toml` entry then uses `endpoint = "http://127.0.0.1:4477"`
    (the opencode server) and `model = "local/qwen3.8-27b"`. You do NOT
    need to run `opencode serve` yourself — strawboss spawns and babysits
-   it for any localhost endpoint that fails its health check.
+   it for any localhost endpoint that fails its health check. If your
+   inference server exposes Basalt-style `/slots` (live slot counters), add
+   `metrics = "http://127.0.0.1:8080"` for real live tok/s instead of
+   usage-delta estimates.
 4. Let workers reach files outside the project. opencode asks before a
    tool touches a path outside its working directory, and an unattended
    worker cannot answer — add this to the same `opencode.json`:

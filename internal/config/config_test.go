@@ -257,6 +257,20 @@ model = "qwen2.5-7b"
 	}
 }
 
+func TestLoadModelsMetrics(t *testing.T) {
+	good := "[models.x]\nendpoint = \"http://h:1\"\nmodel = \"m\"\nmetrics = \"http://127.0.0.1:8080\"\n\n[models.y]\nendpoint = \"http://h:1\"\nmodel = \"m\"\n"
+	models, err := LoadModels(writeFile(t, "models.toml", good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if models[0].Metrics != "http://127.0.0.1:8080" {
+		t.Errorf("metrics = %q, want the configured inference base URL", models[0].Metrics)
+	}
+	if models[1].Metrics != "" {
+		t.Errorf("unset metrics = %q, want empty", models[1].Metrics)
+	}
+}
+
 func TestLoadModelsMaxConcurrent(t *testing.T) {
 	good := "[models.x]\nendpoint = \"http://h:1\"\nmodel = \"m\"\nmax_concurrent = 2\n\n[models.y]\nendpoint = \"http://h:1\"\nmodel = \"m\"\n"
 	models, err := LoadModels(writeFile(t, "models.toml", good))

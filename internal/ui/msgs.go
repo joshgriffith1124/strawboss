@@ -162,6 +162,12 @@ type WorkerUsageMsg struct {
 	// Ctx is the worker's current context footprint (last request's
 	// prompt size incl. cache reads); 0 = unknown, keeps existing.
 	Ctx int
+	// LiveTokS, when LiveTokSSet, is the inference server's own live
+	// decode rate for this worker (from Basalt-style /slots). It replaces
+	// the usage-delta estimate; LiveTokSSet distinguishes an idle 0 from
+	// "no server rate", which keeps the delta behaviour unchanged.
+	LiveTokS    float64
+	LiveTokSSet bool
 }
 
 // WorkerEventMsg appends a transcript line to the worker detail pane.

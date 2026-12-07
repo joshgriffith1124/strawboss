@@ -729,39 +729,40 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			now := time.Now()
 			r := m.workerRates[msg.ID]
 			r.seen = now
+			absorbed := false
 			// Samples closer than minRateWindow after the last advance
 			// (a startup replay or a batched burst) would divide real
 			// tokens by ~0s: absorb their count without crediting it, so
 			// the next sample measures only what is generated after it.
 			if !r.at.IsZero() && now.Sub(r.at) < minRateWindow {
+				absorbed = true
 				if msg.Output > r.out {
 					r.out = msg.Output
 				}
-				w.In, w.Out = msg.Input, msg.Output
-				w.CacheRd = msg.CacheRead
-				if msg.Ctx > 0 {
-					w.Ctx = msg.Ctx
-					w.Steps++
+			} else {
+				switch {
+				case r.at.IsZero(): // first sight: seed without crediting history
+					r.out, r.at = msg.Output, now
+				case msg.Output < r.out: // reset session: reseed, drop the rate
+					r.out, r.at = msg.Output, now
+					r.rate = 0
+				case msg.Output > r.out:
+					inst := float64(msg.Output-r.out) / now.Sub(r.at).Seconds()
+					if r.rate > 0 {
+						r.rate = 0.6*r.rate + 0.4*inst
+					} else {
+						r.rate = inst
+					}
+					r.out, r.at = msg.Output, now
 				}
-				m.workerRates[msg.ID] = r
-				return m, Listen(m.feed)
 			}
-			switch {
-			case r.at.IsZero(): // first sight: seed without crediting history
-				r.out, r.at = msg.Output, now
-			case msg.Output < r.out: // reset session: reseed, drop the rate
-				r.out, r.at = msg.Output, now
-				r.rate = 0
-			case msg.Output > r.out:
-				inst := float64(msg.Output-r.out) / now.Sub(r.at).Seconds()
-				if r.rate > 0 {
-					r.rate = 0.6*r.rate + 0.4*inst
-				} else {
-					r.rate = inst
-				}
-				r.out, r.at = msg.Output, now
+			// A server-provided rate is the real live decode speed; it
+			// overrides the delta estimate for this sample. Without it
+			// (LiveTokSSet false) nothing above changes.
+			if msg.LiveTokSSet {
+				r.rate = msg.LiveTokS
 			}
-			if r.rate > 0 {
+			if r.rate > 0 && (!absorbed || msg.LiveTokSSet) {
 				r.hist = append(r.hist, r.rate)
 				if len(r.hist) > 120 {
 					r.hist = r.hist[len(r.hist)-120:]

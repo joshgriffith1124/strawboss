@@ -65,6 +65,14 @@ type ModelConfig struct {
 	// can carry. It is the supervisor's only basis for choosing a tier, so
 	// keep it concrete ("single-function edits, renames, test stubs").
 	Description string `toml:"description"`
+	// Metrics, when set, is the inference server's base URL whose /slots
+	// endpoint reports live decode speed (Basalt-style: a JSON array of
+	// slots with state, is_processing, generated and tok_s). The live pane
+	// then shows the server's own per-slot tok/s instead of deriving rates
+	// from opencode's cumulative output counters, which only advance when a
+	// model step finishes. Optional; empty falls back to usage deltas. Only
+	// meaningful for the opencode harness.
+	Metrics string `toml:"metrics"`
 	// MaxConcurrent caps how many workers run on this model at once,
 	// across every delegate process and TUI retry; the rest wait as
 	// "queued" until a slot frees. For a single-GPU server whose parallel

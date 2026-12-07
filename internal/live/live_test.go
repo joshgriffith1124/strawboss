@@ -372,6 +372,25 @@ func TestBuildSystemPromptTiered(t *testing.T) {
 			t.Errorf("untiered prompt must not contain %q", "TIERED")
 		}
 	})
+	t.Run("top tier", func(t *testing.T) {
+		p := BuildSystemPrompt("/usr/local/bin/strawboss", []config.ModelConfig{
+			{Name: "fast-local", Model: "small-model", Tier: 1, Description: "renames"},
+			{Name: "opus", Model: "claude-opus-5-5", Harness: "claude", Top: true},
+		})
+		// The top tier is named as an alias, never as a roster entry: the
+		// supervisor must know when to reach for it and that failures climb
+		// to it on their own.
+		for _, want := range []string{
+			"--model top", "final escalation step", "never hand-retry on top",
+		} {
+			if !strings.Contains(p, want) {
+				t.Errorf("prompt missing %q", want)
+			}
+		}
+		if strings.Contains(p, "opus (") {
+			t.Errorf("the top model must stay out of the roster: %q", "opus (")
+		}
+	})
 }
 
 // TestShutdownKillsEverything: exiting must abort unfinished workers and

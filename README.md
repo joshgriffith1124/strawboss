@@ -19,7 +19,8 @@ Optionally, tasks can run in **roles** (architect, coder, reviewer, QA,
 security…) and **pipelines** that chain them — plan → code → review with
 fix rounds — inside one delegation. A role that deserves a frontier model
 can run as a Claude Code worker on your subscription; those runs are
-metered and never chosen automatically.
+metered and never chosen automatically — the one exception is the `top`
+tier, the final escalation step (Frontier roles below).
 
 Anything you type that starts with `/` goes to the supervisor as a Claude
 Code slash command — `/loop 10m Run one iteration of LOOP.md`, `/compact`,
@@ -187,11 +188,19 @@ its extra runs. `examples/roles.toml` has a starter set.
 "claude"` runs the worker as `claude -p --model <model>` on your
 subscription (same auth rules as the supervisor) — point a security or
 architect role at it with `model = "opus"`. Such runs are metered: routing
-never picks one by itself (no auto routing, fallback or escalation onto
-it), the supervisor reaches it only through a role, a read-only role's
-worker gets Edit/Write denied outright, and its notional cost shows as
-"Plan (workers)" apart from the free local work and counts toward
-`max_cost_usd`.
+never picks one by itself (no auto routing or availability fallback onto
+it), the supervisor reaches it only through a role, an explicit `--model`,
+or the top tier below, a read-only role's worker gets Edit/Write denied
+outright, and its notional cost shows as "Plan (workers)" apart from the
+free local work and counts toward `max_cost_usd`.
+
+**Top tier.** One claude-harness entry may set `top = true` (at most one):
+the top tier, a supervisor-class frontier model on the metered plan. The
+supervisor reaches it only via `--model top` (exceptionally complex tasks
+the local tiers cannot handle) or automatically as the single final
+escalation step after a task fails on every local tier — never by auto
+routing, fallback or free-slot moves (`--escalate=false` disables it).
+`--worktree` tasks escalate too, each retry in a fresh worktree.
 
 **Verify.** Put `verify = "go test ./..."` (or your build/lint/test
 command) in a `.strawboss.toml` at the project root and delegate runs it
@@ -301,9 +310,11 @@ not a replacement for local workers — a way to give a few roles
 1. Nothing to install beyond the `claude` CLI the supervisor already uses.
 2. Add an entry with `harness = "claude"` and `model =
    "claude-opus-5-5"` (no endpoint), and name it from a role in
-   `roles.toml` (`model = "opus"`). Routing never picks it by itself and
-   the supervisor can only reach it through such a role; every run
-   draws on your plan and counts toward the budget guard.
+   `roles.toml` (`model = "opus"`). Routing never picks it by itself — the
+   supervisor reaches it through such a role or an explicit `--model`, and
+   an entry marked `top = true` additionally serves as the final
+   escalation step after every local tier fails (Top tier above); every
+   run draws on your plan and counts toward the budget guard.
 
 `docs/NOTES.md` has the verified, step-by-step findings behind all of
 this. `examples/models.toml` shows every harness flavor side by side, and

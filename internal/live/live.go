@@ -612,9 +612,12 @@ Every worker automatically receives a compact repository map (file paths with to
 // flat preference list; tiered ones as a ladder, lowest tier first, each
 // entry carrying the description the supervisor routes by.
 func modelRoster(models []config.ModelConfig) (roster, retry string) {
-	// Metered models (Claude Code workers) are never offered: the
-	// supervisor reaches them only through a role that names one, so where
-	// frontier spend goes stays the operator's choice in roles.toml.
+	// Metered models (Claude Code workers) are never offered in the
+	// roster: the supervisor reaches them only through a role that names
+	// one or an explicit --model — and, for the single entry marked top,
+	// through the --model top alias and the final escalation step after
+	// every local tier fails (the top-tier note added below).
+	_, hasTop := config.TopModel(models)
 	if free := config.Unmetered(models); len(free) > 0 {
 		models = free
 	}
@@ -630,8 +633,12 @@ func modelRoster(models []config.ModelConfig) (roster, retry string) {
 			}
 			names = append(names, name)
 		}
-		return "Available worker models, in preference order — use the first unless a task clearly needs another: " +
-			strings.Join(names, sep) + ". ", "the next model config"
+		roster = "Available worker models, in preference order — use the first unless a task clearly needs another: " +
+			strings.Join(names, sep) + ". "
+		if hasTop {
+			roster += "Beyond this list, --model top names the top tier: one frontier model on the metered plan. Use it only for exceptionally complex work — deep cross-cutting design, subtle concurrency or security bugs, tasks that already failed locally — never for routine work. A task that fails on every local model reaches the top tier automatically as the final escalation step, so never hand-retry on top. "
+		}
+		return roster, "the next model config"
 	}
 
 	ladder := append([]config.ModelConfig(nil), models...)
@@ -647,5 +654,8 @@ func modelRoster(models []config.ModelConfig) (roster, retry string) {
 	}
 	b.WriteString("Pick the LOWEST tier whose description fits the task, and size the task to that tier; when unsure pass --model auto (or omit --model) and strawboss routes each task by its weight — a failure climbs a tier on its own either way. --model is sticky: it applies to the --task flags after it, so ONE call can mix tiers:\n")
 	b.WriteString("  delegate --model " + ladder[0].Name + " --task \"small task\" --model " + ladder[len(ladder)-1].Name + " --task \"big task\"\n")
+	if hasTop {
+		b.WriteString("Beyond this ladder, --model top names the top tier: one frontier model on the metered plan. Use it only for exceptionally complex work — deep cross-cutting design, subtle concurrency or security bugs, tasks that already failed on the strongest tier — never for routine work. A task that fails on every local tier reaches the top tier automatically as the final escalation step, so never hand-retry on top.\n")
+	}
 	return b.String(), "the next tier up"
 }

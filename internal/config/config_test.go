@@ -493,6 +493,68 @@ tier = 2
 	}
 }
 
+func TestLoadModelsTop(t *testing.T) {
+	tests := []struct {
+		name    string
+		toml    string
+		wantErr string
+		check   func(t *testing.T, models []ModelConfig)
+	}{
+		{
+			name:    "top needs the claude harness",
+			toml:    "[models.big]\nendpoint = \"http://h:1\"\nmodel = \"m\"\ntop = true\n",
+			wantErr: `top = true needs harness "claude"`,
+		},
+		{
+			name: "two tops rejected",
+			toml: "[models.a]\nharness = \"claude\"\nmodel = \"m\"\ntop = true\n" +
+				"[models.b]\nharness = \"claude\"\nmodel = \"m\"\ntop = true\n",
+			wantErr: "only one entry may set top = true",
+		},
+		{
+			name: "TopModel finds the flagged entry",
+			toml: "[models.local]\nendpoint = \"http://h:1\"\nmodel = \"m\"\n" +
+				"[models.frontier]\nharness = \"claude\"\nmodel = \"m\"\ntop = true\n",
+			check: func(t *testing.T, models []ModelConfig) {
+				top, ok := TopModel(models)
+				if !ok || top.Name != "frontier" {
+					t.Fatalf("TopModel = %+v, %v; want frontier", top, ok)
+				}
+				if !top.Top {
+					t.Error("TopModel returned an entry without Top set")
+				}
+				if models[0].Top {
+					t.Error("local entry unexpectedly marked top")
+				}
+			},
+		},
+		{
+			name: "no top entry is not an error",
+			toml: "[models.local]\nendpoint = \"http://h:1\"\nmodel = \"m\"\n",
+			check: func(t *testing.T, models []ModelConfig) {
+				if _, ok := TopModel(models); ok {
+					t.Error("TopModel found a top entry where none was set")
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			models, err := LoadModels(writeFile(t, "models.toml", tt.toml))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.check(t, models)
+		})
+	}
+}
+
 func TestLoadModelsToolsMode(t *testing.T) {
 	good := "[models.x]\nendpoint = \"http://h:1\"\nmodel = \"m\"\nharness = \"dsh\"\ntools_mode = \"code\"\n"
 	models, err := LoadModels(writeFile(t, "models.toml", good))

@@ -22,7 +22,9 @@ Docs: `docs/KICKOFF.md` (milestones, stack), `docs/IDEA.md` (full design rationa
    the `WorkerHarness` interface (Spawn/Status/Events/Usage/Result). Three implementations:
    opencode, dsh, and claude (Claude Code workers for metered frontier roles). No further
    harness without the maintainer's sign-off. Metered models (the claude harness) are never
-   chosen by routing on their own — only a role or an explicit human `--model` names them.
+   picked by weight-based routing, availability fallback or free-slot moves; they run only
+   when a role names them, when `--model` names them explicitly, or — for the single entry
+   marked `top = true` — as the final escalation step after every local tier has failed.
 5. **Model configs, not hosts.** Workers reference named entries in `models.toml`
    (name/endpoint/model/harness). No hostnames in UI code or display logic.
 6. **The supervisor must never block on an interactive permission prompt** — keep

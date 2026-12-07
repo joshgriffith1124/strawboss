@@ -432,6 +432,509 @@ done
 	}
 }
 
+// claudeFixture is the captured turn a fake `claude` binary replays.
+func claudeFixture(t *testing.T) string {
+	t.Helper()
+	p, err := filepath.Abs(filepath.Join("..", "..", "internal", "supervisor", "testdata", "turn2.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// fakeClaudeWorker writes a fake `claude` script that runs body and puts it
+// first on PATH, so live.Available's LookPath and the claude harness both
+// find it.
+func fakeClaudeWorker(t *testing.T, body string) {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// claudeDoneScript touches marker when the worker spawns (so a test can
+// prove whether the top tier was reached), optionally writes outFile into
+// the worker's cwd, then replays the captured successful turn.
+func claudeDoneScript(t *testing.T, marker, outFile string) string {
+	t.Helper()
+	var b strings.Builder
+	if marker != "" {
+		fmt.Fprintf(&b, "touch %q\n", marker)
+	}
+	if outFile != "" {
+		fmt.Fprintf(&b, "echo \"top retry\" > %q\n", outFile)
+	}
+	fmt.Fprintf(&b, "cat %q\n", claudeFixture(t))
+	return b.String()
+}
+
+// claudeFailedScript reports a failed claude worker without spending quota.
+func claudeFailedScript(t *testing.T, marker string) string {
+	t.Helper()
+	var b strings.Builder
+	if marker != "" {
+		fmt.Fprintf(&b, "touch %q\n", marker)
+	}
+	b.WriteString(`echo '{"type":"system","subtype":"init","session_id":"ses_top_fail","apiKeySource":"none"}'
+echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"top attempt failed"}],"usage":{"input_tokens":1,"output_tokens":2}}}'
+echo '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"usage":{"input_tokens":1,"output_tokens":2}}'
+`)
+	return b.String()
+}
+
+// captureDelegateStderr runs fn with os.Stderr redirected to a pipe and
+// returns everything it wrote — the delegate warn() lines.
+func captureDelegateStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	defer func() {
+		os.Stderr = old
+		r.Close()
+	}()
+	fn()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestDelegateTop: "--model top" resolves to the entry marked top = true,
+// its own name works too, a file without one fails clearly, and
+// STRAWBOSS_RUN allows the top entry while still refusing other metered
+// models.
+func TestDelegateTop(t *testing.T) {
+	local := func(u string) string {
+		return "[models.qwen-coder]\nendpoint = \"" + u + "\"\nmodel = \"spark-a/qwen3.8-27b\"\n"
+	}
+	top := func(u string) string {
+		return local(u) + "[models.frontier]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\ntop = true\n"
+	}
+	topPlusOtherMetered := func(u string) string {
+		return top(u) + "[models.opus]\nharness = \"claude\"\nmodel = \"claude-sonnet-5\"\n"
+	}
+	type workerWant struct{ model, status string }
+	tests := []struct {
+		name         string
+		localMode    string
+		models       func(string) string
+		args         []string
+		envRun       bool
+		claude       bool
+		wantErr      string
+		wantOut      []string
+		wantNoOut    []string
+		wantWorkers  []workerWant
+		wantTopCalls int
+	}{
+		{
+			name:         "top resolves to the flagged entry",
+			localMode:    "done",
+			models:       top,
+			args:         []string{"--model", "top"},
+			claude:       true,
+			wantOut:      []string{"w1 done "},
+			wantWorkers:  []workerWant{{"frontier", "done"}},
+			wantTopCalls: 1,
+		},
+		{
+			name:         "naming the top entry by its own name works",
+			localMode:    "done",
+			models:       top,
+			args:         []string{"--model", "frontier"},
+			claude:       true,
+			wantOut:      []string{"w1 done "},
+			wantWorkers:  []workerWant{{"frontier", "done"}},
+			wantTopCalls: 1,
+		},
+		{
+			name:      "top with no top entry errors",
+			localMode: "done",
+			models:    local,
+			args:      []string{"--model", "top"},
+			wantErr:   "no model has top = true in models.toml",
+		},
+		{
+			name:         "top is allowed under STRAWBOSS_RUN",
+			localMode:    "done",
+			models:       top,
+			args:         []string{"--model", "top"},
+			envRun:       true,
+			claude:       true,
+			wantOut:      []string{"w1 done "},
+			wantWorkers:  []workerWant{{"frontier", "done"}},
+			wantTopCalls: 1,
+		},
+		{
+			name:      "another metered model is still refused under STRAWBOSS_RUN",
+			localMode: "done",
+			models:    topPlusOtherMetered,
+			args:      []string{"--model", "opus"},
+			envRun:    true,
+			wantErr:   "is a metered model",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeOpencode{mode: tt.localMode}
+			srv := httptest.NewServer(f.handler())
+			t.Cleanup(srv.Close)
+			stateDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(stateDir, "models.toml"), []byte(tt.models(srv.URL)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("STRAWBOSS_RUN", "")
+			if tt.envRun {
+				t.Setenv("STRAWBOSS_RUN", "run-top")
+			}
+			marker := filepath.Join(t.TempDir(), "top-called")
+			if tt.claude {
+				fakeClaudeWorker(t, claudeDoneScript(t, marker, ""))
+			} else {
+				// No fake claude, and no real one either: availability must
+				// not depend on the developer's PATH.
+				t.Setenv("PATH", t.TempDir())
+			}
+
+			args := append([]string{"--state-dir", stateDir, "--dir", t.TempDir()}, tt.args...)
+			args = append(args, "--task", "build the thing")
+			var out strings.Builder
+			err := runDelegate(args, &out)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want containing %q; out = %s", err, tt.wantErr, out.String())
+				}
+			} else if err != nil {
+				t.Fatalf("err = %v, out = %s", err, out.String())
+			}
+			got := out.String()
+			for _, want := range tt.wantOut {
+				if !strings.Contains(got, want) {
+					t.Errorf("output missing %q:\n%s", want, got)
+				}
+			}
+			for _, no := range tt.wantNoOut {
+				if strings.Contains(got, no) {
+					t.Errorf("output unexpectedly contains %q:\n%s", no, got)
+				}
+			}
+			_, statErr := os.Stat(marker)
+			if tt.wantTopCalls > 0 && statErr != nil {
+				t.Errorf("top entry never spawned: %v", statErr)
+			}
+			if tt.wantTopCalls == 0 && !os.IsNotExist(statErr) {
+				t.Error("top entry spawned when it should not have been")
+			}
+			events, _ := (&registry.Registry{Path: filepath.Join(stateDir, "workers.jsonl")}).Load()
+			workers := registry.Reduce(events)
+			if len(workers) != len(tt.wantWorkers) {
+				t.Fatalf("workers = %+v, want %+v", workers, tt.wantWorkers)
+			}
+			for i, want := range tt.wantWorkers {
+				if workers[i].Model != want.model || workers[i].Status != want.status {
+					t.Errorf("worker %d = %+v, want model %q status %q", i, workers[i], want.model, want.status)
+				}
+			}
+		})
+	}
+}
+
+// TestDelegateTopEscalation: once router.Next has no local rung left, a
+// failed task gets exactly one final attempt on the top entry; a task
+// already on top does not escalate, and --escalate=false never reaches it.
+func TestDelegateTopEscalation(t *testing.T) {
+	local := func(u string) string {
+		return "[models.cheap]\nendpoint = \"" + u + "\"\nmodel = \"p/cheap\"\ntier = 1\n"
+	}
+	models := func(u string) string {
+		return local(u) + "[models.frontier]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\ntop = true\ntier = 2\n"
+	}
+	type workerWant struct{ model, status string }
+	tests := []struct {
+		name         string
+		localMode    string
+		args         []string
+		claudeFail   bool
+		wantErr      bool
+		wantOut      []string
+		wantNoOut    []string
+		wantStderr   []string
+		noStderr     []string
+		wantWorkers  []workerWant
+		wantTopCalls int
+	}{
+		{
+			name:      "fails on the highest local tier and escalates to top once",
+			localMode: "failed",
+			args:      []string{"--model", "cheap"},
+			wantOut: []string{
+				"w2 done ",
+				"[escalated to top: frontier]",
+				"[escalated from cheap, which failed:",
+			},
+			wantStderr:   []string{"strawboss: escalating failed task to top: frontier"},
+			wantWorkers:  []workerWant{{"cheap", "failed"}, {"frontier", "done"}},
+			wantTopCalls: 1,
+		},
+		{
+			name:         "a task already on top does not escalate",
+			localMode:    "done",
+			args:         []string{"--model", "top"},
+			claudeFail:   true,
+			wantErr:      true,
+			wantOut:      []string{"w1 failed ", "top attempt failed"},
+			wantNoOut:    []string{"escalated", "w2"},
+			noStderr:     []string{"escalating failed task"},
+			wantWorkers:  []workerWant{{"frontier", "failed"}},
+			wantTopCalls: 1,
+		},
+		{
+			name:         "--escalate=false never reaches top",
+			localMode:    "failed",
+			args:         []string{"--model", "cheap", "--escalate=false"},
+			wantErr:      true,
+			wantOut:      []string{"w1 failed "},
+			wantNoOut:    []string{"escalated", "w2"},
+			noStderr:     []string{"escalating failed task"},
+			wantWorkers:  []workerWant{{"cheap", "failed"}},
+			wantTopCalls: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeOpencode{mode: tt.localMode}
+			srv := httptest.NewServer(f.handler())
+			t.Cleanup(srv.Close)
+			stateDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(stateDir, "models.toml"), []byte(models(srv.URL)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(t.TempDir(), "top-called")
+			script := claudeDoneScript(t, marker, "")
+			if tt.claudeFail {
+				script = claudeFailedScript(t, marker)
+			}
+			fakeClaudeWorker(t, script)
+
+			args := append([]string{"--state-dir", stateDir, "--dir", t.TempDir()}, tt.args...)
+			args = append(args, "--task", "fix the thing")
+			var out strings.Builder
+			var err error
+			stderr := captureDelegateStderr(t, func() { err = runDelegate(args, &out) })
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr = %v; out = %s; stderr = %s", err, tt.wantErr, out.String(), stderr)
+			}
+			got := out.String()
+			for _, want := range tt.wantOut {
+				if !strings.Contains(got, want) {
+					t.Errorf("output missing %q:\n%s", want, got)
+				}
+			}
+			for _, no := range tt.wantNoOut {
+				if strings.Contains(got, no) {
+					t.Errorf("output unexpectedly contains %q:\n%s", no, got)
+				}
+			}
+			for _, want := range tt.wantStderr {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("stderr missing %q:\n%s", want, stderr)
+				}
+			}
+			for _, no := range tt.noStderr {
+				if strings.Contains(stderr, no) {
+					t.Errorf("stderr unexpectedly contains %q:\n%s", no, stderr)
+				}
+			}
+			_, statErr := os.Stat(marker)
+			if tt.wantTopCalls > 0 && statErr != nil {
+				t.Errorf("top entry never spawned: %v", statErr)
+			}
+			if tt.wantTopCalls == 0 && !os.IsNotExist(statErr) {
+				t.Error("top entry spawned when it should not have been")
+			}
+			events, _ := (&registry.Registry{Path: filepath.Join(stateDir, "workers.jsonl")}).Load()
+			workers := registry.Reduce(events)
+			if len(workers) != len(tt.wantWorkers) {
+				t.Fatalf("workers = %+v, want %+v", workers, tt.wantWorkers)
+			}
+			for i, want := range tt.wantWorkers {
+				if workers[i].Model != want.model || workers[i].Status != want.status {
+					t.Errorf("worker %d = %+v, want model %q status %q", i, workers[i], want.model, want.status)
+				}
+			}
+		})
+	}
+}
+
+// TestDelegateWorktreeEscalatesToTop: a failed --worktree attempt is
+// finalized on its own branch, and the top escalation runs in a FRESH
+// worktree from the same base commit — so the retry starts clean and the
+// result names the branch that holds its work.
+func TestDelegateWorktreeEscalatesToTop(t *testing.T) {
+	repo := t.TempDir()
+	gitRun := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitRun("init", "-q", "-b", "main")
+	gitRun("config", "user.name", "t")
+	gitRun("config", "user.email", "t@t")
+	if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", "-A")
+	gitRun("commit", "-q", "-m", "base")
+
+	// The local dsh worker writes a file and then reports a failed stop,
+	// exactly the partial-work case a worktree finalize must preserve.
+	dshFixture, err := filepath.Abs(filepath.Join("..", "..", "internal", "harness", "dshacp", "testdata", "session.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sid = "ses_wt_top_escalate"
+	binDir := t.TempDir()
+	dshScript := fmt.Sprintf(`#!/bin/sh
+mkdir -p "$STRAWBOSS_DSH_SESSIONS/proj/%[1]s"
+cp %[2]q "$STRAWBOSS_DSH_SESSIONS/proj/%[1]s/session.jsonl"
+echo "partial from first attempt" > partial.txt
+while read line; do
+  case "$line" in
+    *'"initialize"'*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}';;
+    *'"session/new"'*) echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"%[1]s"}}';;
+    *'"session/prompt"'*)
+      echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%[1]s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"first attempt failed"}}}}'
+      echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"max_tokens"}}';;
+  esac
+done
+`, sid, dshFixture)
+	dshBin := filepath.Join(binDir, "dsh-acp-demo")
+	if err := os.WriteFile(dshBin, []byte(dshScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(binDir, "cordis.yml")
+	if err := os.WriteFile(cfg, []byte("[]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STRAWBOSS_DSH_BIN", dshBin)
+	t.Setenv("STRAWBOSS_DSH_CONFIG", cfg)
+
+	// The top worker writes its own file into the retry worktree and
+	// succeeds.
+	fakeClaudeWorker(t, claudeDoneScript(t, "", "top-output.txt"))
+
+	stateDir := t.TempDir()
+	models := `[models.ds-fail]
+endpoint = "http://fake:1/v1"
+model = "m"
+harness = "dsh"
+tier = 1
+
+[models.frontier]
+harness = "claude"
+model = "claude-opus-5-5"
+top = true
+tier = 2
+`
+	if err := os.WriteFile(filepath.Join(stateDir, "models.toml"), []byte(models), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out strings.Builder
+	err = runDelegate([]string{"--state-dir", stateDir, "--dir", repo,
+		"--worktree", "--model", "ds-fail", "--task", "write the thing"}, &out)
+	if err != nil {
+		t.Fatalf("delegate: %v\n%s", err, out.String())
+	}
+	got := out.String()
+	for _, want := range []string{
+		"w2 done ",
+		"[escalated to top: frontier]",
+		"[escalated from ds-fail, which failed:",
+		"work committed on branch strawboss/",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q:\n%s", want, got)
+		}
+	}
+
+	// Two worktrees, one for the failed first attempt and one for the
+	// retry.
+	entries, err := os.ReadDir(filepath.Join(stateDir, "worktrees"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstName, retryName string
+	for _, e := range entries {
+		switch {
+		case strings.HasSuffix(e.Name(), "-t1-r"):
+			retryName = e.Name()
+		case strings.HasSuffix(e.Name(), "-t1"):
+			firstName = e.Name()
+		}
+	}
+	if firstName == "" || retryName == "" {
+		t.Fatalf("worktrees = %v; want a first attempt and a retry", entries)
+	}
+	firstBranch := "strawboss/" + firstName
+	retryBranch := "strawboss/" + retryName
+
+	// The first attempt's partial work was finalized on its branch, before
+	// the retry; the retry branched from the same base commit and holds its
+	// own work (and none of the first attempt's).
+	show := func(branch, file string) (string, error) {
+		cmd := exec.Command("git", "show", branch+":"+file)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if b, err := show(firstBranch, "partial.txt"); err != nil || b != "partial from first attempt" {
+		t.Errorf("first attempt not finalized on %s: %q, %v", firstBranch, b, err)
+	}
+	if b, err := show(retryBranch, "top-output.txt"); err != nil || b != "top retry" {
+		t.Errorf("retry's work not committed on %s: %q, %v", retryBranch, b, err)
+	}
+	if _, err := show(retryBranch, "partial.txt"); err == nil {
+		t.Errorf("retry worktree on %s inherited the first attempt's partial state", retryBranch)
+	}
+	for _, branch := range []string{firstBranch, retryBranch} {
+		if subject := gitRun("log", "-1", "--format=%s", branch); !strings.HasPrefix(subject, "strawboss ") {
+			t.Errorf("branch %s commit = %q, want a strawboss finalize commit", branch, subject)
+		}
+	}
+	if !strings.Contains(got, "work committed on branch "+retryBranch) {
+		t.Errorf("result does not name the retry branch %s:\n%s", retryBranch, got)
+	}
+
+	events, _ := (&registry.Registry{Path: filepath.Join(stateDir, "workers.jsonl")}).Load()
+	workers := registry.Reduce(events)
+	if len(workers) != 2 {
+		t.Fatalf("workers = %+v, want first attempt + retry", workers)
+	}
+	if workers[0].Model != "ds-fail" || workers[0].Status != "failed" {
+		t.Errorf("first worker = %+v", workers[0])
+	}
+	if workers[1].Model != "frontier" || workers[1].Status != "done" {
+		t.Errorf("retry worker = %+v", workers[1])
+	}
+}
+
 // TestDelegateRefusesOnBudgetStop: the stop marker turns delegation into
 // a terse refusal before anything spawns.
 func TestDelegateRefusesOnBudgetStop(t *testing.T) {

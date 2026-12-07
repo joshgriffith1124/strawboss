@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // viewAnalyticsTab is the Analytics screen: the historical per-model

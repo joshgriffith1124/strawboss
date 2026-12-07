@@ -3,7 +3,7 @@ package herdr
 import (
 	"maps"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // Tee passes the feed through unchanged while mirroring it to herdr. The

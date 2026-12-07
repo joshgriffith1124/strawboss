@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/joshgriffith1124/strawboss/internal/clipboard"
 	"github.com/joshgriffith1124/strawboss/internal/config"
@@ -70,7 +70,7 @@ func runTUI(args []string) error {
 	// servers stop. Nothing keeps running unobserved.
 	defer cleanup()
 
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m)
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("running TUI: %w", err)
 	}

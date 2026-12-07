@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // agentsDumpState builds the same realistic Agents state at any size:
@@ -84,7 +84,7 @@ func TestDumpAgents(t *testing.T) {
 
 	write := func(name string, m Model) {
 		t.Helper()
-		out := ansiSeq.ReplaceAllString(m.View(), "")
+		out := ansiSeq.ReplaceAllString(m.render(), "")
 		if err := os.WriteFile(filepath.Join(dump, name), []byte(out), 0o644); err != nil {
 			t.Fatalf("write %s: %v", name, err)
 		}
@@ -121,8 +121,8 @@ func TestDumpAgents(t *testing.T) {
 	m = New(make(chan tea.Msg))
 	m = apply(t, m,
 		tea.WindowSizeMsg{Width: 100, Height: 30},
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")},
+		press("tab"),
+		press("b"),
 	)
 	write("worktrees-demo.txt", m)
 
@@ -142,10 +142,10 @@ func TestDumpAgents(t *testing.T) {
 	}
 	m = apply(t, m,
 		tea.WindowSizeMsg{Width: 100, Height: 30},
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")},
-		tea.KeyMsg{Type: tea.KeyDown},
-		tea.KeyMsg{Type: tea.KeyEnter},
+		press("tab"),
+		press("b"),
+		press("down"),
+		press("enter"),
 	)
 	write("worktrees-diff.txt", m)
 
@@ -159,16 +159,16 @@ func TestDumpAgents(t *testing.T) {
 	}
 	m = apply(t, m,
 		tea.WindowSizeMsg{Width: 128, Height: 40},
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("5")},
+		press("tab"),
+		press("5"),
 	)
 	write("analytics-128x40.txt", m)
 
 	m = demoState(t)
 	m = apply(t, m,
 		tea.WindowSizeMsg{Width: 128, Height: 40},
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("4")},
+		press("tab"),
+		press("4"),
 	)
 	write("models-128x40.txt", m)
 }
@@ -184,7 +184,7 @@ func TestViewWidthDiscipline(t *testing.T) {
 			if tab == tabWorktrees && m.OnListBranches == nil {
 				m.reviewing = true
 			}
-			v := ansiSeq.ReplaceAllString(m.View(), "")
+			v := ansiSeq.ReplaceAllString(m.render(), "")
 			lines := strings.Split(v, "\n")
 			for i, ln := range lines {
 				if got := lipgloss.Width(ln); got != w {

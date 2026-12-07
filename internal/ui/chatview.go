@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // viewChatColumn renders the supervisor chat column: the log lines
@@ -204,9 +204,12 @@ func (m Model) inputLines(w int) []string {
 				under = string(val[pos])
 				after = string(val[pos+1 : end])
 			}
-			c := m.input.Cursor
-			c.SetChar(under)
-			row = string(val[s:pos]) + c.View() + after
+			// v2 textinput keeps its virtual cursor private; reproduce the
+			// same block cursor here: the character under the cursor in
+			// reverse video, exactly as the v1 zero-value cursor style
+			// rendered it.
+			cur := lipgloss.NewStyle().Inline(true).Reverse(true).Render(under)
+			row = string(val[s:pos]) + cur + after
 		}
 		prompt := "  "
 		if k == 0 {

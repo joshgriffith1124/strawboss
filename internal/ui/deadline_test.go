@@ -6,16 +6,12 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestMain(m *testing.M) {
-	// Colors are otherwise stripped in test runs (no TTY), and the amber
-	// threshold test reads them from the rendered label.
-	termenv.SetDefaultOutput(termenv.NewOutput(os.Stdout, termenv.WithProfile(termenv.TrueColor)))
-	lipgloss.SetColorProfile(termenv.TrueColor)
+	// lipgloss v2 always renders true-color escapes, so the amber threshold
+	// test reads them from the rendered label without a profile setup.
 	os.Exit(m.Run())
 }
 
@@ -82,7 +78,7 @@ func TestRolesToggleKey(t *testing.T) {
 	var asked []bool
 	m.OnToggleRoles = func(on bool) { asked = append(asked, on) }
 
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlR})
+	next, cmd := m.Update(press("ctrl+r"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("ctrl+r produced no cmd")
@@ -95,11 +91,11 @@ func TestRolesToggleKey(t *testing.T) {
 		t.Error("indicator turned on before the orchestrator confirmed")
 	}
 	m = apply(t, m, RolesModeMsg{On: true})
-	if !m.rolesOn || !strings.Contains(m.View(), "roles on") {
+	if !m.rolesOn || !strings.Contains(m.render(), "roles on") {
 		t.Error("RolesModeMsg{On: true} did not show the indicator")
 	}
 
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlR})
+	next, cmd = m.Update(press("ctrl+r"))
 	m = next.(Model)
 	m = apply(t, m, cmd())
 	if len(asked) != 2 || asked[1] {
@@ -122,8 +118,8 @@ func TestExtendKey(t *testing.T) {
 	// Select w1 (running) and press +. The input is focused by default
 	// (supervisor pane) — the worker keys are live on the dashboard tab,
 	// so switch there first.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("+")})
+	m = apply(t, m, press("tab"))
+	next, cmd := m.Update(press("+"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("+ on running worker produced no cmd")
@@ -138,8 +134,8 @@ func TestExtendKey(t *testing.T) {
 	}
 
 	// Move to w2 (failed): '+' must refuse with a toast.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyDown})
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("+")})
+	m = apply(t, m, press("down"))
+	next, cmd = m.Update(press("+"))
 	m = next.(Model)
 	if cmd != nil {
 		t.Fatalf("+ on failed worker emitted a cmd: %#v", cmd())

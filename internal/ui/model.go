@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 )
 
 // Top-level tabs, in display order (keys 1-6). tabChat renders the Agents
@@ -517,8 +517,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.updateKeys(msg)
+
+	case tea.PasteMsg:
+		// Bracketed paste: hand it to whichever text input owns the
+		// keyboard. v2 inputs consume tea.PasteMsg themselves; v1 routed
+		// the same payload through a KeyMsg with Paste set.
+		if m.filtering {
+			var cmd tea.Cmd
+			m.filterInput, cmd = m.filterInput.Update(msg)
+			return m, cmd
+		}
+		if m.tab == tabChat && m.focus == focusSup {
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			return m, cmd
+		}
+		return m, nil
 
 	case tickMsg:
 		m.now = time.Time(msg)
@@ -897,7 +913,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Terminals that pass ctrl+v through (rather than pasting
 			// themselves) would otherwise lose plain text paste.
 			var cmd tea.Cmd
-			m.input, cmd = m.input.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+			m.input, cmd = m.input.Update(tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
 			return m, cmd
 		}
 		if msg.Err != nil {
@@ -1183,7 +1199,7 @@ func (m *Model) cyclePane() {
 	}
 }
 
-func (m Model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) updateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// Typing only while the supervisor pane owns the keyboard: with the
 	// worker focus active, plain keys drive the worker table instead of
 	// the chat input.

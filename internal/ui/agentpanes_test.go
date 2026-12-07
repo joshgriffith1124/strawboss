@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // TestWrapEventLinesHang: continuation lines start in the same column as
@@ -82,7 +82,7 @@ func TestSupHeaderBranchBeatsModel(t *testing.T) {
 	m.supCtx, m.supCtxWindow = 168000, 1000000
 	m = agentsFeed(t, m, RepoInfoMsg{Repo: "strawboss", Branch: "repo-info-pane", Dirty: true})
 	m.tab = tabChat
-	out := m.View()
+	out := m.render()
 	if !strings.Contains(out, "repo-info-pane *") {
 		t.Errorf("branch cut off in the supervisor header:\n%s", strings.SplitN(out, "\n", 3)[1])
 	}
@@ -101,7 +101,7 @@ func TestSupRepoInfoInView(t *testing.T) {
 	m = agentsFeed(t, m, RepoInfoMsg{Repo: "strawboss", Branch: "repo-info-pane", Dirty: true})
 	m.tab = tabChat
 
-	out := m.View()
+	out := m.render()
 	for _, want := range []string{"strawboss", "repo-info-pane"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("View() missing %q:\n%s", want, out)
@@ -136,7 +136,7 @@ func TestSupRepoInfoNarrowPane(t *testing.T) {
 	m := agentsFixture(t, 100, 30, 0)
 	m = agentsFeed(t, m, RepoInfoMsg{Repo: "strawboss", Branch: "repo-info-pane", Dirty: true})
 	m.tab = tabChat
-	out := m.View()
+	out := m.render()
 	if !strings.Contains(out, "strawboss") || !strings.Contains(out, "repo-info-pane") {
 		t.Fatalf("100-col View() missing the repo/branch:\n%s", out)
 	}

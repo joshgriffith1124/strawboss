@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // failedModel builds a model whose worker w1 failed at `ended`.
@@ -174,7 +174,7 @@ func TestFailSeenSetByLooking(t *testing.T) {
 		t.Fatal("failSeen set before any switch")
 	}
 	before := time.Now()
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = apply(t, m, press("tab"))
 	if m.tab != tabDashboard {
 		t.Fatalf("tab = %d, want dashboard", m.tab)
 	}
@@ -188,7 +188,7 @@ func TestFailSeenSetByLooking(t *testing.T) {
 	m.focus = focusWork
 	m.bottomTab = bottomMetrics
 	before = time.Now()
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")})
+	m = apply(t, m, press("t"))
 	if m.bottomTab != bottomTasks {
 		t.Fatalf("bottomTab = %d, want tasks", m.bottomTab)
 	}
@@ -199,11 +199,11 @@ func TestFailSeenSetByLooking(t *testing.T) {
 	m.bottomTab = bottomLogs
 	m.failSeen = time.Time{}
 	before = time.Now()
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")})
+	m = apply(t, m, press("t"))
 	if m.bottomTab != bottomMetrics || !m.failSeen.IsZero() {
 		t.Errorf("bottomTab = %d failSeen = %v, want metrics/zero", m.bottomTab, m.failSeen)
 	}
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")})
+	m = apply(t, m, press("t"))
 	if m.bottomTab != bottomTasks || m.failSeen.Before(before) {
 		t.Errorf("bottomTab = %d failSeen = %v, want tasks/marked", m.bottomTab, m.failSeen)
 	}

@@ -6,11 +6,12 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // Palette from MOCKUP.html's CSS variables.
@@ -77,14 +78,14 @@ const (
 
 // pill renders a title badge: text on a background colour with 1-cell
 // padding, e.g. " ● claude-supervisor › ".
-func pill(text string, fg, bg lipgloss.TerminalColor) string {
+func pill(text string, fg, bg color.Color) string {
 	return lipgloss.NewStyle().Foreground(fg).Background(bg).Bold(true).Render(" " + text + " ")
 }
 
 // pane draws a rounded box exactly w×h cells: a header row (head left,
 // right right-aligned) then content lines, clipped/padded to the inner
 // width. Extra lines past the box are dropped; missing ones are blank.
-func pane(head, right string, lines []string, w, h int, border lipgloss.TerminalColor) string {
+func pane(head, right string, lines []string, w, h int, border color.Color) string {
 	if w < 8 {
 		w = 8
 	}
@@ -134,7 +135,7 @@ func statusGlyph(status string, pulse bool) string {
 
 // panel draws a box with the title embedded in the top border, mock-style:
 // ┌─ TITLE ────┐. Content lines are clipped/padded to the inner width.
-func panel(title string, lines []string, width int, border lipgloss.TerminalColor, titleColor lipgloss.TerminalColor) string {
+func panel(title string, lines []string, width int, border color.Color, titleColor color.Color) string {
 	if width < 8 {
 		width = 8
 	}

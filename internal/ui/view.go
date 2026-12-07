@@ -5,10 +5,21 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
-func (m Model) View() string {
+// View is Bubble Tea v2's declarative view: it wraps the string renderer
+// and declares the terminal features the old program options used to set.
+func (m Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+// render is the plain string rendering (kept as the entry point for tests
+// and callers that just want the frame as text).
+func (m Model) render() string {
 	if m.quitting {
 		return ""
 	}

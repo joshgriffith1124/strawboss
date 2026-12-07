@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // apply pushes msgs through Update and returns the evolved model.
@@ -107,30 +107,30 @@ func TestTabKeys(t *testing.T) {
 	}
 	// Tab now always steps forward one tab — on every tab, including the
 	// Agents screen, where it used to toggle pane focus.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = apply(t, m, press("tab"))
 	if m.tab != tabDashboard {
 		t.Errorf("tab=%d, want dashboard", m.tab)
 	}
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = apply(t, m, press("tab"))
 	if m.tab != tabWorktrees {
 		t.Errorf("tab=%d, want worktrees", m.tab)
 	}
 	// Shift+tab from a non-Agents tab still steps BACK one tab.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = apply(t, m, press("shift+tab"))
 	if m.tab != tabDashboard {
 		t.Errorf("tab = %d, want dashboard", m.tab)
 	}
 	// digits work outside the chat tab: 3 is Worktrees now (Logs is 6)
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("3")})
+	m = apply(t, m, press("3"))
 	if m.tab != tabWorktrees {
 		t.Errorf("tab = %d, want worktrees", m.tab)
 	}
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
+	m = apply(t, m, press("1"))
 	if m.tab != tabChat {
 		t.Errorf("tab = %d, want chat", m.tab)
 	}
 	// in chat, digits type into the input instead
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")})
+	m = apply(t, m, press("2"))
 	if m.tab != tabChat || m.input.Value() != "2" {
 		t.Errorf("tab = %d input = %q", m.tab, m.input.Value())
 	}
@@ -183,7 +183,7 @@ func TestCyclePane(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newAgentsModel(t, tt.upserts...)
 			for i := 0; i < tt.presses; i++ {
-				m = apply(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+				m = apply(t, m, press("shift+tab"))
 			}
 			if m.tab != tabChat {
 				t.Fatalf("tab = %d, want chat", m.tab)
@@ -204,7 +204,7 @@ func TestCyclePane(t *testing.T) {
 	// The done worker is never focused, no matter how far we cycle.
 	m := newAgentsModel(t, activeUpserts...)
 	for i := 0; i < 5; i++ {
-		m = apply(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		m = apply(t, m, press("shift+tab"))
 		if m.focus == focusWork {
 			sel := m.selectedWorker()
 			if sel != nil && sel.ID == "w3" {
@@ -222,19 +222,19 @@ func TestBottomTabKeysInFocusBottom(t *testing.T) {
 	tests := []struct {
 		name      string
 		startTab  int
-		key       tea.KeyMsg
+		key       tea.KeyPressMsg
 		wantFocus int
 		wantTab   int
 	}{
-		{"right steps forward", bottomTasks, tea.KeyMsg{Type: tea.KeyRight}, focusBottom, bottomLogs},
-		{"l steps forward", bottomTasks, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")}, focusBottom, bottomLogs},
-		{"left steps back", bottomLogs, tea.KeyMsg{Type: tea.KeyLeft}, focusBottom, bottomTasks},
-		{"h steps back", bottomMetrics, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")}, focusBottom, bottomLogs},
-		{"right wraps metrics to tasks", bottomMetrics, tea.KeyMsg{Type: tea.KeyRight}, focusBottom, bottomTasks},
-		{"left wraps tasks to metrics", bottomTasks, tea.KeyMsg{Type: tea.KeyLeft}, focusBottom, bottomMetrics},
-		{"t still steps forward", bottomLogs, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")}, focusBottom, bottomMetrics},
-		{"right in worker focus leaves the panel alone", bottomTasks, tea.KeyMsg{Type: tea.KeyRight}, focusWork, bottomTasks},
-		{"left in worker focus leaves the panel alone", bottomMetrics, tea.KeyMsg{Type: tea.KeyLeft}, focusWork, bottomMetrics},
+		{"right steps forward", bottomTasks, press("right"), focusBottom, bottomLogs},
+		{"l steps forward", bottomTasks, press("l"), focusBottom, bottomLogs},
+		{"left steps back", bottomLogs, press("left"), focusBottom, bottomTasks},
+		{"h steps back", bottomMetrics, press("h"), focusBottom, bottomLogs},
+		{"right wraps metrics to tasks", bottomMetrics, press("right"), focusBottom, bottomTasks},
+		{"left wraps tasks to metrics", bottomTasks, press("left"), focusBottom, bottomMetrics},
+		{"t still steps forward", bottomLogs, press("t"), focusBottom, bottomMetrics},
+		{"right in worker focus leaves the panel alone", bottomTasks, press("right"), focusWork, bottomTasks},
+		{"left in worker focus leaves the panel alone", bottomMetrics, press("left"), focusWork, bottomMetrics},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -248,7 +248,7 @@ func TestBottomTabKeysInFocusBottom(t *testing.T) {
 				presses = 3
 			}
 			for i := 0; i < presses; i++ {
-				m = apply(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+				m = apply(t, m, press("shift+tab"))
 			}
 			if m.focus != tt.wantFocus {
 				t.Fatalf("focus = %d, want %d", m.focus, tt.wantFocus)
@@ -295,7 +295,7 @@ func TestKillInFocusBottom(t *testing.T) {
 			var killed string
 			m.OnKillWorker = func(id string) { killed = id }
 			for i := 0; i < tt.presses; i++ {
-				m = apply(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+				m = apply(t, m, press("shift+tab"))
 			}
 			if m.focus != focusBottom {
 				t.Fatalf("focus = %d, want focusBottom", m.focus)
@@ -303,7 +303,7 @@ func TestKillInFocusBottom(t *testing.T) {
 			if sel := m.selectedWorker(); sel == nil || sel.ID != tt.wantKill || sel.Status != "running" {
 				t.Fatalf("selected = %+v, want running worker %s", sel, tt.wantKill)
 			}
-			next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+			next, cmd := m.Update(press("x"))
 			m = next.(Model)
 			if cmd == nil {
 				t.Fatal("x produced no cmd")
@@ -326,7 +326,7 @@ func TestKillInFocusBottom(t *testing.T) {
 func TestTabWhileTypingSwitchesTabs(t *testing.T) {
 	m := demoState(t)
 	m.input.SetValue("hello")
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = apply(t, m, press("tab"))
 	if m.tab != tabDashboard {
 		t.Fatalf("tab = %d, want dashboard", m.tab)
 	}
@@ -334,7 +334,7 @@ func TestTabWhileTypingSwitchesTabs(t *testing.T) {
 		t.Fatalf("input was rewritten: %q", m.input.Value())
 	}
 	// Shift+tab from a non-Agents tab steps back one.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = apply(t, m, press("shift+tab"))
 	if m.tab != tabChat {
 		t.Fatalf("tab = %d, want chat", m.tab)
 	}
@@ -342,8 +342,8 @@ func TestTabWhileTypingSwitchesTabs(t *testing.T) {
 
 func TestEnterEmitsPromptAndDemoNote(t *testing.T) {
 	m := demoState(t)
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hi there")})
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = apply(t, m, press("hi there"))
+	next, cmd := m.Update(press("enter"))
 	m = next.(Model)
 	if m.input.Value() != "" {
 		t.Errorf("input not cleared: %q", m.input.Value())
@@ -409,7 +409,7 @@ func TestSortedWorkers(t *testing.T) {
 func TestViewsRenderKeyContent(t *testing.T) {
 	m := demoState(t)
 
-	chat := m.View()
+	chat := m.render()
 	// Top bar right: two model stats up, supervisor + w1 running + w2
 	// queued = 3 agents, no second usage sample yet so the rate is 0.
 	// The token sidebar is the redesigned "TOKEN ECONOMY (session)"
@@ -427,13 +427,13 @@ func TestViewsRenderKeyContent(t *testing.T) {
 	// side panel; switch the bottom tab to check their content.
 	m.bottomTab = bottomMetrics
 	for _, want := range []string{"MODELS", "74 tok/s"} {
-		if !strings.Contains(m.View(), want) {
+		if !strings.Contains(m.render(), want) {
 			t.Errorf("metrics panel missing %q", want)
 		}
 	}
 
 	m.tab = tabDashboard
-	dash := m.View()
+	dash := m.render()
 	// Tasks screen: worker table in the TASKS pane (with its tally) and
 	// the selected worker's live pane beside the DETAIL column. The
 	// supervisor token economy moved to the Analytics tab.
@@ -445,7 +445,7 @@ func TestViewsRenderKeyContent(t *testing.T) {
 	}
 
 	m.tab = tabLogs
-	logs := m.View()
+	logs := m.render()
 	for _, want := range []string{"LOGS", "w1 running"} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("logs view missing %q", want)
@@ -454,9 +454,9 @@ func TestViewsRenderKeyContent(t *testing.T) {
 
 	if dump := os.Getenv("STRAWBOSS_DUMP"); dump != "" {
 		m.tab = tabChat
-		out := m.View() + "\n\n════════ DASHBOARD ════════\n\n"
+		out := m.render() + "\n\n════════ DASHBOARD ════════\n\n"
 		m.tab = tabDashboard
-		out += m.View()
+		out += m.render()
 		os.WriteFile(dump, []byte(out), 0o644)
 	}
 }
@@ -521,7 +521,7 @@ func TestToolLinesWrap(t *testing.T) {
 		tea.WindowSizeMsg{Width: 100, Height: 40},
 		SupToolResultMsg{ToolID: "t1", Content: long, IsError: true},
 	)
-	view := m.View()
+	view := m.render()
 	// Single tokens (wrapping may break phrases across lines) from the
 	// middle and the very end of the message.
 	for _, want := range []string{"IMPORTANT:", "accomplish", "tools."} {
@@ -535,7 +535,7 @@ func TestWorkerKillRetryKeys(t *testing.T) {
 	m := demoState(t) // w1 running, w2 queued → display order: w2, w1
 	// Tab steps to the next top-level tab; the worker-table keys
 	// work there with the default (first-row) selection.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = apply(t, m, press("tab"))
 	if m.tab != tabDashboard {
 		t.Fatalf("tab = %d", m.tab)
 	}
@@ -544,13 +544,13 @@ func TestWorkerKillRetryKeys(t *testing.T) {
 	m.OnRetryWorker = func(id string) { retried = id }
 
 	// Retry on the selected queued worker is refused with a toast.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	m = apply(t, m, press("r"))
 	if !strings.Contains(m.toast, "still running") {
 		t.Errorf("toast = %q", m.toast)
 	}
 
 	// Kill emits KillWorkerMsg for the selected worker and reaches the hook.
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	next, cmd := m.Update(press("x"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("x produced no cmd")
@@ -567,11 +567,11 @@ func TestWorkerKillRetryKeys(t *testing.T) {
 	// Once w2 fails, kill refuses and retry goes through.
 	m = apply(t, m, WorkerUpsertMsg{ID: "w2", Status: "failed", Summary: "aborted"})
 	m.selected = 1 // display order now: w1 (running), w2 (failed)
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	m = apply(t, m, press("x"))
 	if !strings.Contains(m.toast, "nothing to kill") {
 		t.Errorf("toast = %q", m.toast)
 	}
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	next, cmd = m.Update(press("r"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("r produced no cmd")
@@ -590,7 +590,7 @@ func TestWorkerUndoKey(t *testing.T) {
 	m := demoState(t)
 	// Tab steps to the next top-level tab; undo keys work on the
 	// Tasks screen.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = apply(t, m, press("tab"))
 	if m.tab != tabDashboard {
 		t.Fatalf("tab = %d", m.tab)
 	}
@@ -611,7 +611,7 @@ func TestWorkerUndoKey(t *testing.T) {
 	}
 
 	// First "u" arms the confirmation without calling the hook.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u")})
+	m = apply(t, m, press("u"))
 	if len(calls) != 0 {
 		t.Fatalf("first u called the hook %d time(s)", len(calls))
 	}
@@ -620,14 +620,14 @@ func TestWorkerUndoKey(t *testing.T) {
 	}
 
 	// A stray key disarms: the next "u" re-arms instead of undoing.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")}) // no room to move; still a key press
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u")})
+	m = apply(t, m, press("j")) // no room to move; still a key press
+	m = apply(t, m, press("u"))
 	if len(calls) != 0 {
 		t.Fatalf("u after a stray key called the hook %d time(s)", len(calls))
 	}
 
 	// Confirm: the second "u" on a fresh arm undoes with the worker's dir.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u")})
+	m = apply(t, m, press("u"))
 	if len(calls) != 1 || calls[0] != "w2" || dirs[0] != "/tmp/w2" {
 		t.Fatalf("calls = %v, dirs = %v", calls, dirs)
 	}
@@ -636,9 +636,9 @@ func TestWorkerUndoKey(t *testing.T) {
 	}
 
 	// A running worker never reaches the hook, even twice.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")}) // back to w1 (running)
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u")})
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u")})
+	m = apply(t, m, press("k")) // back to w1 (running)
+	m = apply(t, m, press("u"))
+	m = apply(t, m, press("u"))
 	if len(calls) != 1 {
 		t.Fatalf("running worker called the hook %d time(s)", len(calls))
 	}
@@ -662,13 +662,13 @@ func TestToastMsgShowsAndExpires(t *testing.T) {
 func TestWorkerFilter(t *testing.T) {
 	m := demoState(t)
 	// Tab steps to the Tasks screen, where / opens the filter.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	m = apply(t, m, press("tab"))
+	m = apply(t, m, press("/"))
 	if !m.filtering {
 		t.Fatal("/ did not open the filter")
 	}
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("w2")},
-		tea.KeyMsg{Type: tea.KeyEnter})
+	m = apply(t, m, press("w2"),
+		press("enter"))
 	if m.filtering || m.filter != "w2" {
 		t.Fatalf("filtering=%v filter=%q", m.filtering, m.filter)
 	}
@@ -684,7 +684,7 @@ func TestWorkerFilter(t *testing.T) {
 	}
 	// esc clears an applied filter before leaving the tab.
 	m.filter = "w2"
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = apply(t, m, press("esc"))
 	if m.filter != "" || m.tab != tabDashboard {
 		t.Fatalf("filter=%q tab=%d", m.filter, m.tab)
 	}
@@ -692,23 +692,23 @@ func TestWorkerFilter(t *testing.T) {
 
 func TestLogsSourceFilterCycles(t *testing.T) {
 	m := demoState(t)
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("3")})
+	m = apply(t, m, press("3"))
 	if m.input.Value() != "3" {
 		t.Fatalf("digit in chat should type: input=%q", m.input.Value())
 	}
 	// Shift+tab on the Agents screen cycles pane focus instead of
 	// switching tabs; with focus on a worker, digits switch tabs.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = apply(t, m, press("shift+tab"))
 	if m.tab != tabChat || m.focus != focusWork {
 		t.Fatalf("tab=%d focus=%d, want chat/focusWork", m.tab, m.focus)
 	}
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("6")})
+	m = apply(t, m, press("6"))
 	if m.tab != tabLogs {
 		t.Fatalf("tab = %d", m.tab)
 	}
 	want := []string{"sup", "wrk", "app", ""}
 	for _, exp := range want {
-		m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+		m = apply(t, m, press("f"))
 		if m.logSrc != exp {
 			t.Fatalf("logSrc = %q, want %q", m.logSrc, exp)
 		}
@@ -744,11 +744,11 @@ func TestRetryAllFailed(t *testing.T) {
 	m = apply(t, m,
 		WorkerUpsertMsg{ID: "w1", Status: "failed", Summary: "boom"},
 		WorkerUpsertMsg{ID: "w3", Model: "qwen-dsh", Task: "t3", Status: "failed", Summary: "bang"},
-		tea.KeyMsg{Type: tea.KeyTab}) // dashboard
+		press("tab")) // dashboard
 	var retried []string
 	m.OnRetryWorker = func(id string) { retried = append(retried, id) }
 
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("R")})
+	next, cmd := m.Update(press("R"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("R produced no cmd")
@@ -777,7 +777,7 @@ func TestRetryAllFailed(t *testing.T) {
 	// A filter scopes the sweep.
 	m.filter = "bang"
 	retried = nil
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("R")})
+	next, cmd = m.Update(press("R"))
 	m = next.(Model)
 	if !strings.Contains(m.toast, "retrying 1 failed") {
 		t.Errorf("toast = %q", m.toast)
@@ -1071,8 +1071,8 @@ func TestSessionPicker(t *testing.T) {
 	m.OnSwitchSession = func(id, run string) { switched = append(switched, id+"/"+run) }
 
 	// Tab steps to the Tasks screen; s opens the session picker there.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	m = apply(t, m, press("tab"))
+	m = apply(t, m, press("s"))
 	if !m.picking || len(m.sessions) != 2 {
 		t.Fatalf("picking=%v sessions=%d", m.picking, len(m.sessions))
 	}
@@ -1083,13 +1083,13 @@ func TestSessionPicker(t *testing.T) {
 		}
 	}
 	// Enter on the current session: no switch.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = apply(t, m, press("enter"))
 	if len(switched) != 0 || m.picking {
 		t.Fatalf("switched=%v picking=%v", switched, m.picking)
 	}
 	// Reopen, pick the old one.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")},
-		tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyEnter})
+	m = apply(t, m, press("s"),
+		press("down"), press("enter"))
 	if len(switched) != 1 || switched[0] != "ses-old/run-1" {
 		t.Fatalf("switched = %v", switched)
 	}
@@ -1137,8 +1137,8 @@ func TestBranchReview(t *testing.T) {
 	// b (from any non-typing state) opens the Worktrees tab and loads the
 	// branch list through OnListBranches.
 	m = apply(t, m,
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+		press("tab"),
+		press("b"))
 	if m.tab != tabWorktrees || !m.reviewing || len(m.branches) != 2 {
 		t.Fatalf("tab=%d reviewing=%v branches=%d", m.tab, m.reviewing, len(m.branches))
 	}
@@ -1153,7 +1153,7 @@ func TestBranchReview(t *testing.T) {
 	}
 
 	// Select the second branch and open its diff.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyEnter})
+	m = apply(t, m, press("down"), press("enter"))
 	if m.brIdx != 1 || len(diffs) != 1 || diffs[0] != b2 {
 		t.Fatalf("brIdx=%d diffs=%v", m.brIdx, diffs)
 	}
@@ -1164,18 +1164,18 @@ func TestBranchReview(t *testing.T) {
 		t.Errorf("diff view missing content")
 	}
 	// esc closes the diff but keeps the overlay open.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = apply(t, m, press("esc"))
 	if m.diffText != "" || !m.reviewing {
 		t.Fatalf("diffText=%q reviewing=%v", m.diffText, m.reviewing)
 	}
 
 	// Two-press merge confirm on the selected (second) branch.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
+	m = apply(t, m, press("m"))
 	if len(merges) != 0 || !strings.Contains(m.toast, "press m again") {
 		t.Fatalf("merges=%v toast=%q", merges, m.toast)
 	}
 	before := listCalls
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
+	m = apply(t, m, press("m"))
 	if len(merges) != 1 || merges[0] != b2 || !strings.Contains(m.toast, "merged "+b2) {
 		t.Fatalf("merges=%v toast=%q", merges, m.toast)
 	}
@@ -1185,8 +1185,8 @@ func TestBranchReview(t *testing.T) {
 
 	// Discard: two presses confirm.
 	m = apply(t, m,
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")},
+		press("x"),
+		press("x"),
 	)
 	if len(discards) != 1 || discards[0] != b2 {
 		t.Fatalf("discards=%v", discards)
@@ -1194,16 +1194,16 @@ func TestBranchReview(t *testing.T) {
 
 	// Moving the selection between the two presses cancels the confirm.
 	m = apply(t, m,
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")},
-		tea.KeyMsg{Type: tea.KeyUp},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")},
+		press("x"),
+		press("up"),
+		press("x"),
 	)
 	if len(discards) != 1 {
 		t.Errorf("discard fired despite selection move: %v", discards)
 	}
 
 	// esc closes the review and returns to the Agents tab.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = apply(t, m, press("esc"))
 	if m.tab != tabChat || m.reviewing || m.brConfirm != "" {
 		t.Fatalf("tab=%d reviewing=%v brConfirm=%q", m.tab, m.reviewing, m.brConfirm)
 	}
@@ -1213,15 +1213,15 @@ func TestBranchReviewNoHooks(t *testing.T) {
 	m := New(make(chan tea.Msg))
 	m = apply(t, m,
 		tea.WindowSizeMsg{Width: 120, Height: 40},
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")},
+		press("tab"),
+		press("b"),
 	)
 	if m.tab != tabWorktrees || !m.reviewing {
 		t.Fatalf("tab=%d reviewing=%v", m.tab, m.reviewing)
 	}
 	// No branch hook: the tab shows a faint demo notice instead of a list.
-	if !strings.Contains(m.View(), "demo replay — no branches") {
-		t.Errorf("view missing the demo notice:\n%s", m.View())
+	if !strings.Contains(m.render(), "demo replay — no branches") {
+		t.Errorf("view missing the demo notice:\n%s", m.render())
 	}
 }
 
@@ -1246,8 +1246,8 @@ func TestTabDigitsSelect(t *testing.T) {
 			m := New(make(chan tea.Msg))
 			m = apply(t, m,
 				tea.WindowSizeMsg{Width: 132, Height: 40},
-				tea.KeyMsg{Type: tea.KeyShiftTab},
-				tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tt.key)},
+				press("shift+tab"),
+				press(tt.key),
 			)
 			if m.tab != tt.tab {
 				t.Fatalf("tab = %d, want %d", m.tab, tt.tab)
@@ -1267,8 +1267,8 @@ func TestBKeyOpensWorktrees(t *testing.T) {
 	}
 	m = apply(t, m,
 		tea.WindowSizeMsg{Width: 132, Height: 40},
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")},
+		press("tab"),
+		press("b"),
 	)
 	if m.tab != tabWorktrees {
 		t.Fatalf("tab = %d, want worktrees", m.tab)
@@ -1290,9 +1290,9 @@ func TestEscFromWorktreesReturnsToChat(t *testing.T) {
 	}
 	m = apply(t, m,
 		tea.WindowSizeMsg{Width: 132, Height: 40},
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")},
-		tea.KeyMsg{Type: tea.KeyEsc},
+		press("tab"),
+		press("b"),
+		press("esc"),
 	)
 	if m.tab != tabChat {
 		t.Fatalf("tab = %d, want chat", m.tab)
@@ -1315,8 +1315,8 @@ func TestAnalyticsKeyLoadsScorecard(t *testing.T) {
 	}
 	m = apply(t, m,
 		tea.WindowSizeMsg{Width: 132, Height: 40},
-		tea.KeyMsg{Type: tea.KeyTab},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("5")},
+		press("tab"),
+		press("5"),
 	)
 	if m.tab != tabAnalytics {
 		t.Fatalf("tab = %d, want analytics", m.tab)
@@ -1329,8 +1329,8 @@ func TestAnalyticsKeyLoadsScorecard(t *testing.T) {
 	}
 	// Leaving and re-entering reloads the scorecard.
 	m = apply(t, m,
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("6")},
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("5")},
+		press("6"),
+		press("5"),
 	)
 	if calls != 2 {
 		t.Errorf("re-entry: OnScorecard calls = %d, want 2", calls)
@@ -1606,7 +1606,7 @@ func TestNewSessionCommandAndKeys(t *testing.T) {
 
 	// /new typed in chat: emits NewSessionMsg, sends no prompt.
 	m.input.SetValue("/new")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(press("enter"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("/new produced no cmd")
@@ -1621,8 +1621,8 @@ func TestNewSessionCommandAndKeys(t *testing.T) {
 	}
 
 	// n on the dashboard (tab steps to the Tasks screen).
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	m = apply(t, m, press("tab"))
+	next, cmd = m.Update(press("n"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("dashboard n produced no cmd")
@@ -1634,8 +1634,8 @@ func TestNewSessionCommandAndKeys(t *testing.T) {
 
 	// n inside the session picker closes it and asks for a fresh session.
 	m.OnListSessions = func() []SessionInfo { return []SessionInfo{{ID: "ses-1"}} }
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	m = apply(t, m, press("s"))
+	next, cmd = m.Update(press("n"))
 	m = next.(Model)
 	if m.picking || cmd == nil {
 		t.Fatalf("picking=%v cmd=%v", m.picking, cmd)
@@ -1670,8 +1670,8 @@ func TestChatScroll(t *testing.T) {
 		t.Fatalf("unscrolled view wrong:\n%s", bottom)
 	}
 
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyPgUp}, tea.KeyMsg{Type: tea.KeyPgUp},
-		tea.KeyMsg{Type: tea.KeyPgUp}, tea.KeyMsg{Type: tea.KeyPgUp})
+	m = apply(t, m, press("pgup"), press("pgup"),
+		press("pgup"), press("pgup"))
 	if m.chatScroll == 0 {
 		t.Fatal("pgup did not scroll")
 	}
@@ -1685,7 +1685,7 @@ func TestChatScroll(t *testing.T) {
 
 	// Excess PgUp clamps at the top instead of showing nothing.
 	for i := 0; i < 30; i++ {
-		m = apply(t, m, tea.KeyMsg{Type: tea.KeyPgUp})
+		m = apply(t, m, press("pgup"))
 	}
 	top := m.viewChatColumn(80, 18)
 	if !strings.Contains(top, "line-00") {
@@ -1694,7 +1694,7 @@ func TestChatScroll(t *testing.T) {
 
 	// Sending a message snaps back to the live tail.
 	m.input.SetValue("hello")
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = apply(t, m, press("enter"))
 	if m.chatScroll != 0 {
 		t.Errorf("chatScroll = %d after send", m.chatScroll)
 	}
@@ -1894,7 +1894,7 @@ func TestSlashCommandsCompleteAndPassThrough(t *testing.T) {
 	if !strings.Contains(m.viewChatColumn(80, 20), "/loop") {
 		t.Error("hint strip missing /loop")
 	}
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = apply(t, m, press("tab"))
 	if m.input.Value() != "/loop " || m.tab != tabChat {
 		t.Fatalf("after tab: input=%q tab=%d", m.input.Value(), m.tab)
 	}
@@ -1904,7 +1904,7 @@ func TestSlashCommandsCompleteAndPassThrough(t *testing.T) {
 	if got := m.slashMatches(); got != nil {
 		t.Fatalf("matches with args = %v", got)
 	}
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = apply(t, m, press("tab"))
 	if m.tab != tabDashboard {
 		t.Fatalf("tab with args: tab=%d focus=%d, want dashboard (no completion)", m.tab, m.focus)
 	}
@@ -1912,11 +1912,11 @@ func TestSlashCommandsCompleteAndPassThrough(t *testing.T) {
 		t.Fatalf("input was rewritten: %q", m.input.Value())
 	}
 	// Back to the Agents screen so Enter can send below.
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = apply(t, m, press("shift+tab"))
 	if m.tab != tabChat || m.focus != focusSup {
 		t.Fatalf("tab back: tab=%d focus=%d, want chat/focusSup", m.tab, m.focus)
 	}
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(press("enter"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("enter produced no cmd")
@@ -2024,7 +2024,7 @@ func TestImagePasteAttachSendRemove(t *testing.T) {
 	m.OnPasteImage = func() (Image, error) {
 		return Image{MediaType: "image/png", Data: make([]byte, 3000), Width: 2, Height: 3}, nil
 	}
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("v"), Alt: true})
+	next, cmd := m.Update(press("alt+v"))
 	m = next.(Model)
 	if len(m.pending) != 0 {
 		t.Fatalf("paste hook ran inside Update: pending = %+v", m.pending)
@@ -2039,11 +2039,11 @@ func TestImagePasteAttachSendRemove(t *testing.T) {
 	if !strings.Contains(m.toast, "image attached · 2×3 · 2 KB") {
 		t.Errorf("toast = %q", m.toast)
 	}
-	if !strings.Contains(m.View(), "attached: [image 1 · 2×3 · 2 KB]") {
+	if !strings.Contains(m.render(), "attached: [image 1 · 2×3 · 2 KB]") {
 		t.Error("attach line missing from chat view")
 	}
 
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd = m.Update(press("enter"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("enter produced no cmd")
@@ -2069,7 +2069,7 @@ func TestImagePasteAttachSendRemove(t *testing.T) {
 	m.OnPasteImage = func() (Image, error) {
 		return Image{MediaType: "image/jpeg", Data: make([]byte, 5000), Width: 4, Height: 5}, nil
 	}
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	next, cmd = m.Update(press("ctrl+v"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("ctrl+v produced no cmd")
@@ -2079,19 +2079,19 @@ func TestImagePasteAttachSendRemove(t *testing.T) {
 		t.Fatalf("pending = %+v", m.pending)
 	}
 	m = apply(t, m,
-		tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")},
-		tea.KeyMsg{Type: tea.KeyBackspace})
+		press("a"),
+		press("backspace"))
 	if m.input.Value() != "" || len(m.pending) != 1 {
 		t.Fatalf("backspace with text: input=%q pending=%d", m.input.Value(), len(m.pending))
 	}
-	m = apply(t, m, tea.KeyMsg{Type: tea.KeyBackspace})
+	m = apply(t, m, press("backspace"))
 	if len(m.pending) != 0 {
 		t.Fatalf("backspace on empty input did not drop attachment: %+v", m.pending)
 	}
 	if !strings.Contains(m.toast, "image removed") {
 		t.Errorf("toast = %q", m.toast)
 	}
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd = m.Update(press("enter"))
 	m = next.(Model)
 	if cmd != nil {
 		t.Fatalf("enter with empty input+no attachments sent something: %#v", cmd())
@@ -2104,7 +2104,7 @@ func TestImagePasteAttachSendRemove(t *testing.T) {
 	m.OnPasteImage = func() (Image, error) {
 		return Image{}, fmt.Errorf("no clipboard tool found")
 	}
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	next, cmd = m.Update(press("ctrl+v"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("ctrl+v produced no cmd on error path")
@@ -2119,7 +2119,7 @@ func TestImagePasteAttachSendRemove(t *testing.T) {
 
 	// Demo mode (no hook): paste toasts instead of attaching.
 	m2 := New(make(chan tea.Msg))
-	m2 = apply(t, m2, tea.KeyMsg{Type: tea.KeyCtrlV})
+	m2 = apply(t, m2, press("ctrl+v"))
 	if !strings.Contains(m2.toast, "demo replay — no clipboard") {
 		t.Errorf("demo toast = %q", m2.toast)
 	}

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // agentsFeed pushes msgs through Update, the same way model_test.go's
@@ -86,7 +86,7 @@ func TestAgentsViewNeverPanicsAtTinySizes(t *testing.T) {
 								t.Fatalf("View panicked at %dx%d: %v", size[0], size[1], r)
 							}
 						}()
-						_ = m.View()
+						_ = m.render()
 					})
 				}
 			}
@@ -101,7 +101,7 @@ func TestAgentsSidebarBorders(t *testing.T) {
 	m := agentsFixture(t, 128, 45, 5)
 	m.tab = tabChat
 
-	lines := strings.Split(ansiSeq.ReplaceAllString(m.View(), ""), "\n")
+	lines := strings.Split(ansiSeq.ReplaceAllString(m.render(), ""), "\n")
 	if len(lines) != 45 {
 		t.Fatalf("View() returned %d lines, want 45", len(lines))
 	}
@@ -155,7 +155,7 @@ func TestAgentsViewExactShape(t *testing.T) {
 			m.focus = tc.focus
 			m.zoomed = tc.zoomed
 
-			out := m.View()
+			out := m.render()
 			lines := strings.Split(out, "\n")
 			if len(lines) != tc.h {
 				t.Fatalf("View() returned %d lines, want %d\nout:\n%s", len(lines), tc.h, out)
@@ -200,14 +200,14 @@ func TestAgentsTilesHidden(t *testing.T) {
 
 	t.Run("ctrl+t toggles from the supervisor focus", func(t *testing.T) {
 		m := agentsFixture(t, 132, 40, 5)
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
+		m = agentsFeed(t, m, press("ctrl+t"))
 		if !m.hideTiles {
 			t.Fatal("ctrl+t did not hide the tiles")
 		}
 		if m.focus != focusSup {
 			t.Fatalf("focus = %d, want focusSup after toggling from the supervisor", m.focus)
 		}
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
+		m = agentsFeed(t, m, press("ctrl+t"))
 		if m.hideTiles {
 			t.Fatal("second ctrl+t did not reveal the tiles")
 		}
@@ -215,13 +215,13 @@ func TestAgentsTilesHidden(t *testing.T) {
 
 	t.Run("ctrl+t hands a focused tile's keyboard back to the supervisor", func(t *testing.T) {
 		m := agentsFixture(t, 132, 40, 5)
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyShiftTab}) // w1's tile
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyShiftTab}) // w2's tile
+		m = agentsFeed(t, m, press("shift+tab")) // w1's tile
+		m = agentsFeed(t, m, press("shift+tab")) // w2's tile
 		if m.focus != focusWork || m.selectedWorker() == nil || m.selectedWorker().ID != "w2" {
 			t.Fatalf("focus=%d sel=%+v, want focusWork/w2 before hiding", m.focus, m.selectedWorker())
 		}
 		m.zoomed = true
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
+		m = agentsFeed(t, m, press("ctrl+t"))
 		if !m.hideTiles || m.focus != focusSup || m.zoomed {
 			t.Fatalf("hideTiles=%v focus=%d zoomed=%v, want hidden/focusSup/unzoomed",
 				m.hideTiles, m.focus, m.zoomed)
@@ -231,7 +231,7 @@ func TestAgentsTilesHidden(t *testing.T) {
 	t.Run("ctrl+t only toggles on the Agents screen", func(t *testing.T) {
 		m := agentsFixture(t, 132, 40, 5)
 		m.tab = tabDashboard
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
+		m = agentsFeed(t, m, press("ctrl+t"))
 		if m.hideTiles {
 			t.Fatal("ctrl+t hid the tiles off the Agents screen")
 		}
@@ -240,25 +240,25 @@ func TestAgentsTilesHidden(t *testing.T) {
 	t.Run("cyclePane skips hidden tiles", func(t *testing.T) {
 		m := agentsFixture(t, 132, 40, 5)
 		// Tiles shown: the cycle reaches the first active worker tile.
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		m = agentsFeed(t, m, press("shift+tab"))
 		if m.focus != focusWork || m.selectedWorker() == nil || m.selectedWorker().ID != "w1" {
 			t.Fatalf("focus=%d sel=%+v, want focusWork/w1 with tiles shown",
 				m.focus, m.selectedWorker())
 		}
 		// Hide the tiles (hands off to the supervisor), then cycle: the
 		// hidden tiles must not be focus stops.
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		m = agentsFeed(t, m, press("ctrl+t"))
+		m = agentsFeed(t, m, press("shift+tab"))
 		if m.focus != focusBottom {
 			t.Fatalf("focus = %d, want focusBottom: hidden tiles are not focus stops", m.focus)
 		}
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		m = agentsFeed(t, m, press("shift+tab"))
 		if m.focus != focusSup {
 			t.Fatalf("focus = %d, want focusSup after the bottom panel", m.focus)
 		}
 		// Reveal the tiles: the cycle reaches the worker tiles again.
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+		m = agentsFeed(t, m, press("ctrl+t"))
+		m = agentsFeed(t, m, press("shift+tab"))
 		if m.focus != focusWork || m.selectedWorker() == nil || m.selectedWorker().ID != "w1" {
 			t.Fatalf("focus=%d sel=%+v, want focusWork/w1 with tiles revealed",
 				m.focus, m.selectedWorker())
@@ -267,20 +267,20 @@ func TestAgentsTilesHidden(t *testing.T) {
 
 	t.Run("tiles hidden label appears in the view", func(t *testing.T) {
 		m := agentsFixture(t, 128, 45, 5)
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
-		if !strings.Contains(m.View(), "tiles hidden") {
+		m = agentsFeed(t, m, press("ctrl+t"))
+		if !strings.Contains(m.render(), "tiles hidden") {
 			t.Fatal(`View() missing "tiles hidden" while the tiles are tucked away`)
 		}
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
-		if strings.Contains(m.View(), "tiles hidden") {
+		m = agentsFeed(t, m, press("ctrl+t"))
+		if strings.Contains(m.render(), "tiles hidden") {
 			t.Fatal(`View() still says "tiles hidden" after the tiles are revealed`)
 		}
 	})
 
 	t.Run("tiles hidden keeps the exact frame", func(t *testing.T) {
 		m := agentsFixture(t, 128, 45, 5)
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
-		out := m.View()
+		m = agentsFeed(t, m, press("ctrl+t"))
+		out := m.render()
 		lines := strings.Split(out, "\n")
 		if len(lines) != 45 {
 			t.Fatalf("View() returned %d lines, want 45\nout:\n%s", len(lines), out)
@@ -303,7 +303,7 @@ func TestAgentsTilesHidden(t *testing.T) {
 		m := agentsFixture(t, 132, 40, 5)
 		// Live rows: queued first, then running in spawn order — w1 sits
 		// at visible index 1, below the queued w2.
-		m = agentsFeed(t, m, tea.KeyMsg{Type: tea.KeyShiftTab}) // w1's tile
+		m = agentsFeed(t, m, press("shift+tab")) // w1's tile
 		if m.focus != focusWork || m.selectedWorker() == nil || m.selectedWorker().ID != "w1" {
 			t.Fatalf("focus=%d sel=%+v, want focusWork/w1", m.focus, m.selectedWorker())
 		}
@@ -454,7 +454,7 @@ func TestSupCtxLabelInView(t *testing.T) {
 	m.supCtxWindow = 1000000
 	m.tab = tabChat
 
-	out := m.View()
+	out := m.render()
 	if !strings.Contains(out, "ctx 168") {
 		t.Fatalf("View() missing the context gauge:\n%s", out)
 	}

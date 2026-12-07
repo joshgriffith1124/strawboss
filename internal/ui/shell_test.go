@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestShellModeEnter: a leading "!" runs a shell command instead of
@@ -34,7 +34,7 @@ func TestShellModeEnter(t *testing.T) {
 			m.OnPrompt = func(text string, images []Image) { prompts = append(prompts, text) }
 			m.input.SetValue(tt.input)
 
-			next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			next, cmd := m.Update(press("enter"))
 			m = next.(Model)
 			var msgs []tea.Msg
 			if cmd != nil {
@@ -89,7 +89,7 @@ func TestShellModeKeepsPendingImages(t *testing.T) {
 	m.OnShellCommand = func(string) {}
 	m.pending = []Image{{MediaType: "image/png", Width: 1, Height: 1}}
 	m.input.SetValue("!ls")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(press("enter"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("no cmd")
@@ -108,7 +108,7 @@ func TestShellSecondCommandRefused(t *testing.T) {
 	m.OnShellCommand = func(string) { calls++ }
 	m.shellRunning = true
 	m.input.SetValue("!pwd")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(press("enter"))
 	m = next.(Model)
 	if cmd != nil {
 		t.Fatalf("second ! produced a cmd: %#v", cmd())
@@ -133,7 +133,7 @@ func TestShellEscCancels(t *testing.T) {
 	m.OnInterrupt = func() { interrupts++ }
 	m.shellRunning = true
 
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, cmd := m.Update(press("esc"))
 	m = next.(Model)
 	if cmd != nil {
 		t.Errorf("esc produced a cmd: %#v", cmd())
@@ -144,7 +144,7 @@ func TestShellEscCancels(t *testing.T) {
 
 	// Once the shell is done, Esc is the supervisor interrupt again.
 	m.shellRunning = false
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, cmd = m.Update(press("esc"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatal("esc after done produced no cmd")
@@ -161,7 +161,7 @@ func TestShellOutputAndDone(t *testing.T) {
 	m := demoState(t)
 	m.OnShellCommand = func(string) {}
 	m.input.SetValue("!ls")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(press("enter"))
 	m = next.(Model)
 	m = apply(t, m, cmd())
 
@@ -194,7 +194,7 @@ func TestShellOutputAndDone(t *testing.T) {
 			m := demoState(t)
 			m.OnShellCommand = func(string) {}
 			m.input.SetValue("!ls")
-			next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			next, cmd := m.Update(press("enter"))
 			m = next.(Model)
 			m = apply(t, m, cmd(), tt.msg)
 			if !strings.Contains(m.viewChatColumn(100, 30), sErr.Render(tt.want)) {
@@ -210,7 +210,7 @@ func TestShellOutputCapsToFortyLines(t *testing.T) {
 	m := demoState(t)
 	m.OnShellCommand = func(string) {}
 	m.input.SetValue("!seq 1 50")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(press("enter"))
 	m = next.(Model)
 	m = apply(t, m, cmd())
 	var out strings.Builder

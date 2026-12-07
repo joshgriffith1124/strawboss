@@ -10,16 +10,49 @@ import (
 )
 
 func TestScrubEnv(t *testing.T) {
-	env := []string{"PATH=/bin", "ANTHROPIC_API_KEY=sk-ant-secret", "HOME=/home/x",
-		"HERDR_ENV=1", "HERDR_PANE_ID=w1:p1"}
-	got := scrubEnv(env)
-	if len(got) != 2 {
-		t.Fatalf("got %v", got)
+	tests := []struct {
+		name    string
+		in      []string
+		removed []string // substrings that must not appear in the output
+		kept    []string // entries that must survive verbatim
+	}{
+		{
+			name: "api key and auth token are billing credentials, herdr context goes",
+			in: []string{"PATH=/bin", "ANTHROPIC_API_KEY=sk-ant-secret", "ANTHROPIC_AUTH_TOKEN=sk-ant-oat-secret",
+				"HOME=/home/x", "HERDR_ENV=1", "HERDR_PANE_ID=w1:p1"},
+			removed: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "HERDR_"},
+			kept:    []string{"PATH=/bin", "HOME=/home/x"},
+		},
+		{
+			name:    "unrelated ANTHROPIC vars are not credentials, they stay",
+			in:      []string{"ANTHROPIC_BASE_URL=https://proxy.invalid", "ANTHROPIC_MODEL=claude-x", "PATH=/bin"},
+			removed: nil,
+			kept:    []string{"ANTHROPIC_BASE_URL=https://proxy.invalid", "ANTHROPIC_MODEL=claude-x"},
+		},
 	}
-	for _, kv := range got {
-		if strings.Contains(kv, "ANTHROPIC_API_KEY") || strings.HasPrefix(kv, "HERDR_") {
-			t.Fatalf("leaked: %v", got)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := scrubEnv(tt.in)
+			for _, kv := range got {
+				for _, bad := range tt.removed {
+					if strings.Contains(kv, bad) {
+						t.Fatalf("leaked %q in %v", bad, got)
+					}
+				}
+			}
+			for _, want := range tt.kept {
+				found := false
+				for _, kv := range got {
+					if kv == want {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("dropped %q: %v", want, got)
+				}
+			}
+		})
 	}
 }
 

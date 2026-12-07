@@ -3,9 +3,10 @@
 // the third WorkerHarness (after opencode and dsh), for roles that want a
 // frontier model — architecture, security review. Subscription auth only,
 // exactly like the supervisor (invariant 1): the spawn goes through the
-// supervisor package's driver, which scrubs ANTHROPIC_API_KEY and never
-// passes --bare. Runs are metered (config.ModelConfig.Metered): routing
-// never picks one on its own.
+// supervisor package's driver, which scrubs the API key and auth token env
+// vars and never passes --bare, and an init event reporting anything but
+// subscription auth aborts the worker. Runs are metered
+// (config.ModelConfig.Metered): routing never picks one on its own.
 package claudecode
 
 import (
@@ -58,12 +59,13 @@ type worker struct {
 	logPath string
 	done    chan struct{}
 
-	mu       sync.Mutex
-	usage    map[string]supervisor.Usage // per API message: one response spans several lines
-	result   *supervisor.ResultEvent
-	lastText string
-	exitErr  error
-	stderr   string
+	mu        sync.Mutex
+	usage     map[string]supervisor.Usage // per API message: one response spans several lines
+	result    *supervisor.ResultEvent
+	lastText  string
+	exitErr   error
+	stderr    string
+	authAbort string // set when the CLI reported API-key auth (invariant 1)
 }
 
 // newID mints a worker id; the registry records it as the session, and the
@@ -148,6 +150,21 @@ func (w *worker) pump(f *os.File) {
 	}
 	for ev := range w.turn.Events {
 		switch e := ev.(type) {
+		case supervisor.InitEvent:
+			// "none" is the subscription value (same rule as the supervisor
+			// window, internal/live/supmap.go): anything else means an API
+			// key, token or apiKeyHelper leaked in — invariant 1. Stop the
+			// process the way Abort does and fail the worker.
+			if e.APIKeySource != "none" {
+				msg := fmt.Sprintf("aborted: Claude CLI reported API-key auth (%s) — strawboss workers run on the subscription only; remove the key/token/apiKeyHelper", e.APIKeySource)
+				w.mu.Lock()
+				if w.authAbort == "" {
+					w.authAbort = msg
+				}
+				w.mu.Unlock()
+				write(record{Kind: "error", Text: msg})
+				w.turn.Shutdown(5 * time.Second)
+			}
 		case supervisor.AssistantEvent:
 			if t := strings.TrimSpace(e.Thinking); t != "" {
 				write(record{Kind: "reasoning", Text: textutil.Trunc(t, 400)})
@@ -209,6 +226,9 @@ func (w *worker) sumLocked() harness.Usage {
 func (w *worker) outcome() (harness.Status, string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.authAbort != "" {
+		return harness.StatusFailed, w.authAbort
+	}
 	switch {
 	case w.result != nil && !w.result.IsError && w.result.Subtype == "success":
 		text := strings.TrimSpace(w.result.Result)

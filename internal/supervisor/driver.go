@@ -147,16 +147,19 @@ func (t *Turn) Interrupt() {
 	})
 }
 
-// scrubEnv returns env without ANTHROPIC_API_KEY. Subscription auth only
-// (invariant 1): an API key in the env would take precedence and start
-// billing real dollars. herdr's pane context goes too (see
-// herdr.StripEnv): the headless supervisor must not register itself as
+// scrubEnv returns env without ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN.
+// Subscription auth only (invariant 1): both would take precedence over the
+// claude.ai subscription login and start billing real dollars — the API key
+// directly, the auth token as the bearer credential Claude Code sends in its
+// place. Other ANTHROPIC_* vars (ANTHROPIC_BASE_URL, …) stay: they point the
+// CLI at an endpoint, they are not credentials. herdr's pane context goes too
+// (see herdr.StripEnv): the headless supervisor must not register itself as
 // the pane's claude.
 func scrubEnv(env []string) []string {
 	env = herdr.StripEnv(env)
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") {
+		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") || strings.HasPrefix(kv, "ANTHROPIC_AUTH_TOKEN=") {
 			continue
 		}
 		out = append(out, kv)

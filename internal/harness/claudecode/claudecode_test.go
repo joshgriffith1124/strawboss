@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,14 +14,15 @@ import (
 	"github.com/joshgriffith1124/strawboss/internal/harness"
 )
 
-// fakeClaude writes a script that records its args and any API key it
-// was handed, then replays a captured stream — no plan quota is spent.
+// fakeClaude writes a script that records its args and any billing
+// credential it was handed (API key, auth token), then replays a captured
+// stream — no plan quota is spent.
 func fakeClaude(t *testing.T, fixture string) (bin, argsFile string) {
 	t.Helper()
 	dir := t.TempDir()
 	bin = filepath.Join(dir, "claude")
 	argsFile = filepath.Join(dir, "args")
-	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\nenv | grep '^ANTHROPIC_API_KEY=' >> %q || true\ncat %q\n",
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\nenv | grep -E '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN)=' >> %q || true\ncat %q\n",
 		argsFile, argsFile, fixture)
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -42,6 +44,7 @@ func fixture(t *testing.T) string {
 // record the TUI's tail can follow.
 func TestRun(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-must-not-leak")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "sk-ant-oat-must-not-leak")
 	bin, argsFile := fakeClaude(t, fixture(t))
 	state := t.TempDir()
 	h := New(t.TempDir(), state)
@@ -79,7 +82,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("args missing %q:\n%s", want, args)
 		}
 	}
-	for _, bad := range []string{"--bare", "sk-ant-must-not-leak", "--disallowedTools"} {
+	for _, bad := range []string{"--bare", "sk-ant-must-not-leak", "sk-ant-oat-must-not-leak", "--disallowedTools"} {
 		if strings.Contains(string(args), bad) {
 			t.Errorf("args contain %q:\n%s", bad, args)
 		}
@@ -142,6 +145,48 @@ func TestTools(t *testing.T) {
 	allowed, denied = Tools(custom, true)
 	if strings.Join(allowed, ",") != "Read,Bash(go test:*)" || len(denied) == 0 {
 		t.Errorf("custom read-only = %v / %v", allowed, denied)
+	}
+}
+
+// TestAPIKeyAuthAbortsWorker: an init event reporting API-key auth — an env
+// key or an apiKeyHelper — fails the worker with the invariant-1 summary and
+// kills the process (invariant 1: subscription auth only).
+func TestAPIKeyAuthAbortsWorker(t *testing.T) {
+	for _, source := range []string{"ANTHROPIC_API_KEY", "apiKeyHelper"} {
+		t.Run(source, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "claude")
+			script := fmt.Sprintf("#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\",\"apiKeySource\":\"%s\"}'\nexec sleep 30\n", source)
+			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			h := New(t.TempDir(), t.TempDir())
+			h.Command = bin
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			id, err := h.Spawn(ctx, "x", config.ModelConfig{Name: "opus", Harness: "claude", Model: "m"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid := h.PID(id)
+			if pid == 0 {
+				t.Fatal("worker has no pid")
+			}
+			res, err := h.Result(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Status != harness.StatusFailed {
+				t.Fatalf("status = %s, summary %q", res.Status, res.Summary)
+			}
+			want := "aborted: Claude CLI reported API-key auth (" + source + ")"
+			if !strings.Contains(res.Summary, want) {
+				t.Errorf("summary %q, want it to contain %q", res.Summary, want)
+			}
+			if err := syscall.Kill(pid, 0); err == nil {
+				t.Errorf("claude process %d still running", pid)
+			}
+		})
 	}
 }
 

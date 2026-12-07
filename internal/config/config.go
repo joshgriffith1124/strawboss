@@ -97,14 +97,29 @@ type ModelConfig struct {
 	// TimeoutRaw is the on-disk `timeout` value (a Go duration string,
 	// e.g. "40m"); LoadModels parses and validates it into Timeout.
 	TimeoutRaw string `toml:"timeout"`
+	// Top marks the one metered entry that serves as the top tier: the
+	// final escalation step after every local tier has failed, and the
+	// model `--model top` names for exceptionally complex tasks. Only a
+	// claude-harness entry may set it, and at most one entry per file.
+	Top bool `toml:"top"`
+}
+
+// TopModel returns the entry marked top = true, if any.
+func TopModel(models []ModelConfig) (ModelConfig, bool) {
+	for _, mc := range models {
+		if mc.Top {
+			return mc, true
+		}
+	}
+	return ModelConfig{}, false
 }
 
 // Metered reports a model whose runs spend a metered plan: the claude
 // harness, a Claude Code worker on the subscription. Metered models run
-// only when something names them — a role's model, or an explicit --model
-// — never by auto routing, availability fallback, free-slot moves or
-// escalation, so a failed local task can never quietly retry on a
-// frontier model.
+// only when something names them — a role's model, an explicit --model,
+// or (for the one entry marked top) the final escalation step after every
+// local tier failed — never by weight-based auto routing, availability
+// fallback or free-slot moves.
 func (mc ModelConfig) Metered() bool { return mc.Harness == "claude" }
 
 // Unmetered is models without the metered ones, in order.
@@ -364,6 +379,9 @@ func LoadModels(path string) ([]ModelConfig, error) {
 		if mc.Tier < 0 {
 			return nil, fmt.Errorf("model %q: tier %d must be 1 or higher", name, mc.Tier)
 		}
+		if mc.Top && mc.Harness != "claude" {
+			return nil, fmt.Errorf("model %q: top = true needs harness \"claude\" (the top tier is the supervisor-class model)", name)
+		}
 		if mc.MaxConcurrent < 0 {
 			return nil, fmt.Errorf("model %q: max_concurrent %d must be 0 (unlimited) or more", name, mc.MaxConcurrent)
 		}
@@ -407,6 +425,16 @@ func LoadModels(path string) ([]ModelConfig, error) {
 					pool, members[0].Name, members[0].Tier, mc.Name, mc.Tier)
 			}
 		}
+	}
+	// One top tier: escalation and `--model top` must name a single entry.
+	var tops []string
+	for _, mc := range out {
+		if mc.Top {
+			tops = append(tops, mc.Name)
+		}
+	}
+	if len(tops) > 1 {
+		return nil, fmt.Errorf("models %s: only one entry may set top = true", strings.Join(tops, ", "))
 	}
 	return out, nil
 }

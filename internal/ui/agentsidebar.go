@@ -154,7 +154,8 @@ func (m Model) listedWorkers() []workerRow {
 // cells (busy/slots stays), and the done-count glyph survives only while
 // there is room for it. Exactly inner cells wide whenever inner >= 1.
 func modelHeaderLayout(inner int, name string, slots, busy, running, done int, tokS float64) string {
-	base := sDim.Render("● " + name)
+	// Bold: the model is the top level, its workers hang beneath it.
+	base := sBoldT.Render("● " + name)
 	left := base
 	if done > 0 {
 		left += " " + sOK.Render(fmt.Sprintf("%d%s", done, glyphDone))
@@ -217,19 +218,19 @@ func modelHeaderLayout(inner int, name string, slots, busy, running, done int, t
 // "… N more" marker.
 func (m Model) agentRosterLines(inner, budget int) []string {
 	lines := []string{
-		lr(inner, sDim.Render("● Supervisor"), ""),
+		lr(inner, sBoldT.Render("● Supervisor"), ""),
 	}
 	state := sDim.Render("idle")
 	if m.streaming != "" || m.supStatus != "" {
 		state = sSup.Render("● working")
 	}
-	lines = append(lines, lr(inner, sText.Render("claude-supervisor"), state))
+	lines = append(lines, lr(inner, sFaint.Render("└ ")+" "+sText.Render("claude-supervisor"), state))
 	supIn, _, supCacheW, supOut := m.supTokens()
 	supModel := m.supModel
 	if supModel == "" {
 		supModel = "—"
 	}
-	lines = append(lines, lr(inner, sDim.Render(supModel), sDim.Render(formatTokens(supIn+supCacheW+supOut)+" tok")))
+	lines = append(lines, lr(inner, "   "+sDim.Render(supModel), sDim.Render(formatTokens(supIn+supCacheW+supOut)+" tok")))
 
 	listed := m.listedWorkers()
 
@@ -312,10 +313,20 @@ func (m Model) agentRosterLines(inner, budget int) []string {
 			}
 		}
 		lines = append(lines, modelHeaderLayout(inner, n, slots, busy, running, doneByModel[n], tokS))
+		// Workers hang under their model as a tree: "├"/"└" on the id
+		// line, "│"/blank continuing onto the task line.
+		var shown []workerRow
 		for _, wk := range wks {
 			if !keep[wk.ID] {
 				dropped++
 				continue
+			}
+			shown = append(shown, wk)
+		}
+		for i, wk := range shown {
+			branch, cont := "├ ", "│ "
+			if i == len(shown)-1 {
+				branch, cont = "└ ", "  "
 			}
 			isSel := sel != nil && sel.ID == wk.ID
 			mark := " "
@@ -326,8 +337,8 @@ func (m Model) agentRosterLines(inner, budget int) []string {
 			if wk.In+wk.Out > 0 {
 				toks = formatTokens(wk.In + wk.Out)
 			}
-			l1 := lr(inner, mark+sText.Render(wk.ID), statusGlyph(wk.Status, m.pulse)+" "+sDim.Render(wk.Status))
-			l2 := lr(inner, sDim.Render(truncPlain(wk.Task, inner-8)), sDim.Render(toks))
+			l1 := lr(inner, sFaint.Render(branch)+mark+sText.Render(wk.ID), statusGlyph(wk.Status, m.pulse)+" "+sDim.Render(wk.Status))
+			l2 := lr(inner, sFaint.Render(cont)+" "+sDim.Render(truncPlain(wk.Task, inner-11)), sDim.Render(toks))
 			if isSel {
 				l1 = sSelRow.Render(l1)
 				l2 = sSelRow.Render(l2)

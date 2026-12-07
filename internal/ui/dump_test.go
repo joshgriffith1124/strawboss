@@ -69,7 +69,7 @@ func agentsDumpState(t *testing.T, w, h int) Model {
 	return apply(t, New(make(chan tea.Msg)), msgs...)
 }
 
-// TestDumpAgents renders the six tabs into files under the directory
+// TestDumpAgents renders the seven tabs into files under the directory
 // named by STRAWBOSS_DUMP (ANSI escapes stripped) so layout changes can
 // be eyeballed against docs/MOCKUP.html. Skipped unless the variable
 // points at a directory; it never asserts on the pixels.

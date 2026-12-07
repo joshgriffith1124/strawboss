@@ -28,7 +28,7 @@ func apply(t *testing.T, m Model, msgs ...tea.Msg) Model {
 
 func demoState(t *testing.T) Model {
 	t.Helper()
-	// 132 columns: wide enough for the top bar's six full tab labels
+	// 132 columns: wide enough for the top bar's short tab labels
 	// AND its right-hand status (the bar drops the status below ~128).
 	m := New(make(chan tea.Msg))
 	m = apply(t, m,
@@ -408,6 +408,9 @@ func TestSortedWorkers(t *testing.T) {
 
 func TestViewsRenderKeyContent(t *testing.T) {
 	m := demoState(t)
+	// Widen for this check: seven full tab labels plus the right-hand
+	// status need more than demoState's 132 columns.
+	m = apply(t, m, tea.WindowSizeMsg{Width: 160, Height: 40})
 
 	chat := m.render()
 	// Top bar right: two model stats up, supervisor + w1 running + w2
@@ -415,7 +418,7 @@ func TestViewsRenderKeyContent(t *testing.T) {
 	// The token sidebar is the redesigned "TOKEN ECONOMY (session)"
 	// box; the old "Tokens · plan vs free local" side panel is gone.
 	for _, want := range []string{"strawboss", "Agents", "Tasks", "Worktrees",
-		"Models", "Analytics", "Logs",
+		"Models", "Analytics", "Logs", "Files",
 		"TOKEN ECONOMY (session)", "2 models up · 3 agents · 0 tok/s", "qwen-coder",
 		"$0.00", "● ok", "YOU ·", "SUPERVISOR ·",
 		"Build the trade query builder module.", "w1", "5h 4% · 7d 11%"} {
@@ -1225,7 +1228,7 @@ func TestBranchReviewNoHooks(t *testing.T) {
 	}
 }
 
-// TestTabDigitsSelect: keys 1-6 select the six tabs in display order.
+// TestTabDigitsSelect: keys 1-7 select the seven tabs in display order.
 func TestTabDigitsSelect(t *testing.T) {
 	tests := []struct {
 		key string
@@ -1237,6 +1240,7 @@ func TestTabDigitsSelect(t *testing.T) {
 		{"4", tabModels},
 		{"5", tabAnalytics},
 		{"6", tabLogs},
+		{"7", tabFiles},
 	}
 	for _, tt := range tests {
 		t.Run("key "+tt.key, func(t *testing.T) {

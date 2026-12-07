@@ -15,9 +15,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Top-level tabs, in display order (keys 1-6). tabChat renders the Agents
+// Top-level tabs, in display order (keys 1-7). tabChat renders the Agents
 // screen (supervisor chat pane, worker panes, sidebar, bottom panel);
-// tabDashboard is the Tasks screen; tabWorktrees is branch review.
+// tabDashboard is the Tasks screen; tabWorktrees is branch review; tabFiles
+// is the project tree + file preview.
 const (
 	tabChat = iota
 	tabDashboard
@@ -25,11 +26,12 @@ const (
 	tabModels
 	tabAnalytics
 	tabLogs
+	tabFiles
 	numTabs
 )
 
 // tabNames are the top-bar labels, indexed by tab constant.
-var tabNames = [numTabs]string{"Agents", "Tasks", "Worktrees", "Models", "Analytics", "Logs"}
+var tabNames = [numTabs]string{"Agents", "Tasks", "Worktrees", "Models", "Analytics", "Logs", "Files"}
 
 // Agents-screen pane focus: the supervisor pane owns typing; the worker
 // focus owns ↑↓ selection and the worker action keys (x r R u).
@@ -417,6 +419,11 @@ type Model struct {
 	// each time the tab is entered.
 	scores []ScoreRow
 
+	// FilesRoot is the project root the Files tab browses; "" in demo
+	// replay (the tab then shows a faint notice). files holds its state.
+	FilesRoot string
+	files     filesState
+
 	// models
 	models []modelStat
 	// modelSet is the model names of the latest reload (nil = none yet:
@@ -443,6 +450,8 @@ func New(feed <-chan tea.Msg) Model {
 	in.Focus()
 	filter := textinput.New()
 	filter.Prompt = sTealB.Render("/ ")
+	filesQuery := textinput.New()
+	filesQuery.Prompt = sTealB.Render("/ ")
 	return Model{
 		feed:         feed,
 		started:      time.Now(),
@@ -452,6 +461,7 @@ func New(feed <-chan tea.Msg) Model {
 		follow:       true,
 		input:        in,
 		filterInput:  filter,
+		files:        filesState{query: filesQuery},
 		auth:         "starting…",
 	}
 }
@@ -529,10 +539,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.filterInput, cmd = m.filterInput.Update(msg)
 			return m, cmd
 		}
+		if m.tab == tabFiles && m.files.filtering {
+			var cmd tea.Cmd
+			m.files.query, cmd = m.files.query.Update(msg)
+			m.files.matches = m.files.tree.filter(m.files.query.Value())
+			return m, cmd
+		}
 		if m.tab == tabChat && m.focus == focusSup {
 			var cmd tea.Cmd
 			m.input, cmd = m.input.Update(msg)
 			return m, cmd
+		}
+		return m, nil
+
+	case filesEditedMsg:
+		m.files.refresh()
+		if msg.err != nil {
+			m.showToast("editor: " + msg.err.Error())
 		}
 		return m, nil
 
@@ -1158,6 +1181,18 @@ func (m *Model) switchTab(t int) {
 		if m.OnScorecard != nil {
 			m.scores = m.OnScorecard()
 		}
+	case tabFiles:
+		if m.files.root != m.FilesRoot {
+			// A different project (or demo -> live): drop the old tree,
+			// preview and cache instead of showing another root's files.
+			m.files.loaded = false
+			m.files.tree = fileTree{}
+			m.files.preview = filePreview{}
+			m.files.cache = nil
+			m.files.scroll, m.files.hscroll = 0, 0
+		}
+		m.files.root = m.FilesRoot
+		m.files.ensureLoaded()
 	}
 }
 
@@ -1270,7 +1305,7 @@ func (m Model) updateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "esc", "q", "b":
 			m.switchTab(tabChat)
-		case "1", "2", "3", "4", "5", "6":
+		case "1", "2", "3", "4", "5", "6", "7":
 			m.switchTab(int(msg.String()[0] - '1'))
 		case "tab":
 			m.switchTab((m.tab + 1) % numTabs)
@@ -1380,6 +1415,14 @@ func (m Model) updateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.filterInput, cmd = m.filterInput.Update(msg)
 		return m, cmd
+	}
+
+	// The Files tab owns its own navigation keys; unhandled ones (q, tab,
+	// shift+tab, digits, esc in the tree) fall through to the global switch.
+	if m.tab == tabFiles {
+		if handled, cmd := m.files.update(msg); handled {
+			return m, cmd
+		}
 	}
 
 	switch msg.String() {
@@ -1552,7 +1595,7 @@ func (m Model) updateKeys(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "q":
 		m.quitting = true
 		return m, tea.Quit
-	case "1", "2", "3", "4", "5", "6":
+	case "1", "2", "3", "4", "5", "6", "7":
 		m.switchTab(int(msg.String()[0] - '1'))
 	case "up", "k":
 		if rows := m.visibleWorkers(); m.workerKeys() && m.selIndex(rows) > 0 {

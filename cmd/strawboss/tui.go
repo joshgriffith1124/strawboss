@@ -264,6 +264,7 @@ func buildLive(stateDir, modelsPath string, fresh bool, rolesMode string) (ui.Mo
 	}
 
 	m := ui.New(feed)
+	m.FilesRoot = cwd // the Files tab browses the project the supervisor runs in
 	m.OnPrompt = o.OnPrompt
 	m.OnInterrupt = o.OnInterrupt
 	// "!cmd" bash mode: the orchestrator runs the command in the project

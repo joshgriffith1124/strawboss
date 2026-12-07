@@ -64,6 +64,8 @@ func (m Model) render() string {
 		body = m.viewAnalyticsTab(w, contentH)
 	case m.tab == tabLogs:
 		body = m.viewLogs(w, contentH)
+	case m.tab == tabFiles:
+		body = m.viewFiles(w, contentH)
 	}
 
 	parts := []string{top}
@@ -75,7 +77,7 @@ func (m Model) render() string {
 	return strings.Join(parts, "\n")
 }
 
-// viewTopTabs is the merged top row: logo left, the six numbered tabs in
+// viewTopTabs is the merged top row: logo left, the seven numbered tabs in
 // the middle, run telemetry right. When the row is too narrow the
 // right-hand status drops first, then the labels shorten to their first
 // three letters; either way the row comes back exactly w cells.
@@ -116,7 +118,7 @@ func (m Model) topRow(w int, left, mid, right string) string {
 	return left + strings.Repeat(" ", gap/2+gap%2) + mid + strings.Repeat(" ", gap/2) + right + "  "
 }
 
-// viewTabCells renders all six tabs from tabNames ("1 Agents  2 Tasks …");
+// viewTabCells renders all seven tabs from tabNames ("1 Agents  2 Tasks …");
 // the active tab is the sTabOn pill (1-cell padding), numbers stay faint
 // in every tab. short cuts each label to its first three letters — the
 // narrow-row fallback.
@@ -181,9 +183,9 @@ func (m Model) viewFooter(w int) string {
 	var hints [][2]string
 	switch {
 	case m.reviewing && m.diffText != "":
-		hints = [][2]string{{"↑↓/PgUp/Dn", "scroll"}, {"esc", "back"}, {"⇥/1-6", "tabs"}}
+		hints = [][2]string{{"↑↓/PgUp/Dn", "scroll"}, {"esc", "back"}, {"⇥/1-7", "tabs"}}
 	case m.reviewing:
-		hints = [][2]string{{"↑↓", "select"}, {"↵", "diff"}, {"m", "merge"}, {"x", "discard"}, {"r", "refresh"}, {"esc", "close"}, {"⇥/1-6", "tabs"}}
+		hints = [][2]string{{"↑↓", "select"}, {"↵", "diff"}, {"m", "merge"}, {"x", "discard"}, {"r", "refresh"}, {"esc", "close"}, {"⇥/1-7", "tabs"}}
 	case m.picking:
 		hints = [][2]string{{"↑↓", "select"}, {"↵", "switch"}, {"n", "new"}, {"esc", "close"}}
 	case m.tab == tabChat:
@@ -195,11 +197,13 @@ func (m Model) viewFooter(w int) string {
 			hints = [][2]string{{"↵", "send"}, {"alt+v", "image"}, {"⇧⇥", "pane"}, {"⇥", "tabs"}, {"ctrl+o", "zoom"}, {"ctrl+t", "tiles"}, {"ctrl+r", "roles"}, {"PgUp/Dn", "scroll"}, {"esc", "interrupt"}, {"ctrl+c", "quit"}}
 		}
 	case m.tab == tabModels || m.tab == tabAnalytics:
-		hints = [][2]string{{"⇥/1-6", "tabs"}, {"shift+tab", "prev"}, {"q", "quit"}}
+		hints = [][2]string{{"⇥/1-7", "tabs"}, {"shift+tab", "prev"}, {"q", "quit"}}
 	case m.tab == tabDashboard:
-		hints = [][2]string{{"↑↓", "select"}, {"/", "filter"}, {"s", "sessions"}, {"b", "branches"}, {"n", "new"}, {"x", "kill"}, {"+", "extend"}, {"r", "retry"}, {"R", "retry-failed"}, {"u", "undo"}, {"⇥/1-6", "tabs"}, {"q", "quit"}}
+		hints = [][2]string{{"↑↓", "select"}, {"/", "filter"}, {"s", "sessions"}, {"b", "branches"}, {"n", "new"}, {"x", "kill"}, {"+", "extend"}, {"r", "retry"}, {"R", "retry-failed"}, {"u", "undo"}, {"⇥/1-7", "tabs"}, {"q", "quit"}}
+	case m.tab == tabFiles:
+		hints = [][2]string{{"↑↓", "move"}, {"↵", "open"}, {"←→", "fold"}, {"/", "find"}, {"e", "editor"}, {"r", "refresh"}, {"⇥/1-7", "tabs"}, {"q", "quit"}}
 	default:
-		hints = [][2]string{{"f", "filter"}, {"s", "sessions"}, {"n", "new"}, {"⇥/1-6", "tabs"}, {"q", "quit"}}
+		hints = [][2]string{{"f", "filter"}, {"s", "sessions"}, {"n", "new"}, {"⇥/1-7", "tabs"}, {"q", "quit"}}
 	}
 	var parts []string
 	failed := 0

@@ -352,7 +352,13 @@ func (f *filesState) editKey(msg tea.KeyPressMsg) (bool, tea.Cmd) {
 		f.undoEditor(true)
 		return true, nil
 	case "esc":
-		f.ed.clearSelection()
+		// esc unwinds: a selection first, then the editor itself (asking
+		// first when there are unsaved changes, like ctrl+q).
+		if f.ed.selActive {
+			f.ed.clearSelection()
+			return true, nil
+		}
+		f.closeEditorRequested()
 		return true, nil
 	case "shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end":
 		f.ed.extendSelection(msg.String())
@@ -446,7 +452,7 @@ func keyTypesText(msg tea.KeyPressMsg) bool {
 func (f *filesState) closeEditorRequested() {
 	if f.ed.dirty() && !f.ed.discardArmed {
 		f.ed.discardArmed = true
-		f.toast = "unsaved changes — ctrl+q again to discard, ctrl+s to save"
+		f.toast = "unsaved changes — esc/ctrl+q again to discard, ctrl+s to save"
 		return
 	}
 	f.closeEditor()
@@ -536,12 +542,17 @@ func (f *filesState) saveEditor() {
 	f.refresh() // drop the stale preview cache and reload git marks
 }
 
-// closeEditor leaves edit mode, discarding nothing (save is explicit) and
-// refreshing the preview so the pane shows the file again.
+// closeEditor leaves edit mode, discarding nothing (save is explicit),
+// refreshing the preview so the pane shows the file again, and handing the
+// keyboard back to the tree with the edited file selected — in preview
+// focus enter would reopen the editor straight away.
 func (f *filesState) closeEditor() {
+	rel := f.ed.rel
 	f.editing = false
 	f.ed = nil
+	f.focus = 0
 	f.refresh()
+	f.tree.reveal(rel)
 }
 
 // editorMsg routes a non-key message to the editor. goeditor's own save and

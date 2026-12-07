@@ -203,7 +203,7 @@ func (m Model) viewFooter(w int) string {
 	case m.tab == tabFiles && m.files.editing && m.files.ed != nil && m.files.ed.findActive:
 		hints = [][2]string{{"↵", "next"}, {"⇧↵", "prev"}, {"esc", "close"}}
 	case m.tab == tabFiles && m.files.editing:
-		hints = [][2]string{{"ctrl+s", "save"}, {"ctrl+q", "close"}, {"ctrl+f", "find"}, {"ctrl+c/x/v", "copy·cut·paste"}, {"ctrl+z", "undo"}}
+		hints = [][2]string{{"ctrl+s", "save"}, {"esc/ctrl+q", "close"}, {"ctrl+f", "find"}, {"ctrl+c/x/v", "copy·cut·paste"}, {"ctrl+z", "undo"}}
 	case m.tab == tabFiles:
 		hints = [][2]string{{"↑↓", "move"}, {"↵", "open"}, {"i", "edit"}, {"←→", "fold"}, {"/", "find"}, {"e", "editor"}, {"r", "refresh"}, {"⇥/1-7", "tabs"}, {"q", "quit"}}
 	default:

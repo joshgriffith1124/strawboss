@@ -451,6 +451,47 @@ func TestFileEditor(t *testing.T) {
 			},
 		},
 		{
+			name: "closing the editor returns focus to the tree on the file",
+			run: func(t *testing.T, root string) {
+				for _, key := range []string{"ctrl+q", "esc"} {
+					m := filesEditOpenModel(t, root)
+					rel := m.files.ed.rel
+					m = apply(t, m, press(key))
+					if m.files.editing || m.files.ed != nil {
+						t.Fatalf("%s did not close a clean editor", key)
+					}
+					if m.files.focus != 0 {
+						t.Errorf("%s: focus = %d, want the tree", key, m.files.focus)
+					}
+					if n := m.files.tree.selected(); n == nil || n.path != rel {
+						t.Errorf("%s: tree selection = %v, want %s", key, n, rel)
+					}
+					// enter in the tree must not reopen the editor.
+					m = apply(t, m, press("enter"))
+					if m.files.editing {
+						t.Errorf("%s: enter after closing reopened the editor", key)
+					}
+				}
+			},
+		},
+		{
+			name: "esc on a dirty editor asks, second esc discards",
+			run: func(t *testing.T, root string) {
+				m := filesEditOpenModel(t, root)
+				m = apply(t, m, press("X"), press("esc"))
+				if !m.files.editing {
+					t.Fatal("first esc closed the editor with unsaved edits")
+				}
+				if !strings.Contains(m.toast, "unsaved changes") {
+					t.Errorf("toast = %q, want the unsaved warning", m.toast)
+				}
+				m = apply(t, m, press("esc"))
+				if m.files.editing {
+					t.Fatal("second esc did not discard and close")
+				}
+			},
+		},
+		{
 			name: "enter in the preview opens the editor",
 			run: func(t *testing.T, root string) {
 				m := filesTestModel(t, root)
